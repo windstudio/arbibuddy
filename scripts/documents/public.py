@@ -1068,22 +1068,26 @@ def _amount_value(match: re.Match[str]) -> Decimal:
     return Decimal(match["amount"].replace(",", ""))
 
 
-def _binding_value_matches(body: str, binding: Mapping[str, Any], *, brief_amount: bool = False) -> bool:
+def _binding_value_matches(body: str, binding: Mapping[str, Any], *, is_brief: bool = False) -> bool:
     if binding["kind"] in {"party", "signature"}:
-        return _identity_source_matches(body, binding["rendered_value"])
+        value = binding["rendered_value"]
+        source_labels = None
+        if is_brief and binding["kind"] == "party" and brief.party_identity(value):
+            source_labels = brief.PARTY_SOURCE_FIELDS
+        return _identity_source_matches(body, value, source_labels=source_labels)
     if binding["kind"] in {"amount", "fact_amount"}:
-        pattern = brief.CURRENCY_AMOUNT if brief_amount else _CURRENCY_AMOUNT_PATTERN
-        key = brief.amount_value if brief_amount else _amount_value
+        pattern = brief.CURRENCY_AMOUNT if is_brief else _CURRENCY_AMOUNT_PATTERN
+        key = brief.amount_value if is_brief else _amount_value
         matches = list(pattern.finditer(binding["rendered_value"]))
         if len(matches) != 1:
             return False
         expected = key(matches[0])
         if binding["kind"] == "fact_amount":
             return any(key(match) == expected for match in pattern.finditer(body)) or (
-                brief_amount and brief.scaled_source_amount_matches(body, expected))
+                is_brief and brief.scaled_source_amount_matches(body, expected))
         # A CAL may also contain basis, duration and intermediate values. Only
         # the explicitly labelled final result is a document amount source.
-        if brief_amount:
+        if is_brief:
             return brief.calculated_source_amount_matches(body, expected)
         results = re.findall(
             r"确定性计算结果\s*[:：]\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(?:元|圆|人民币)", body
@@ -2142,7 +2146,7 @@ def _binding_errors(
                     repair_scope="request_only",
                 )
             )
-        if kind == "amount" and not _binding_value_matches(body, binding, brief_amount=is_brief):
+        if kind == "amount" and not _binding_value_matches(body, binding, is_brief=is_brief):
             errors.append(
                 _error(
                     "binding_mismatch",
@@ -2155,7 +2159,7 @@ def _binding_errors(
                 )
             )
         elif kind != "document_heading" and not _binding_value_matches(
-            body, binding, brief_amount=is_brief
+            body, binding, is_brief=is_brief
         ):
             errors.append(
                 _error(

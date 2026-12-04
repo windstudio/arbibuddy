@@ -25,18 +25,18 @@ class BriefSourceAmountTests(unittest.TestCase):
                     source = f"材料记载：{sign}{spacing}1{unit}元"
                     with self.subTest(source=source):
                         self.assertFalse(_binding_value_matches(source,
-                            {"kind": "fact_amount", "rendered_value": f"{amount}元"}, brief_amount=True))
+                            {"kind": "fact_amount", "rendered_value": f"{amount}元"}, is_brief=True))
                         self.assertTrue(scaled_source_amount_matches(source, -Decimal(amount)))
             for sign in ("", "+", "＋"):
                 with self.subTest(unit=unit, sign=sign):
                     self.assertTrue(_binding_value_matches(f"材料记载：{sign}1{unit}元",
-                        {"kind": "fact_amount", "rendered_value": f"{amount}元"}, brief_amount=True))
+                        {"kind": "fact_amount", "rendered_value": f"{amount}元"}, is_brief=True))
         self.assertTrue(scaled_source_amount_matches("材料记载：-1,234.5万元", Decimal("-12345000")))
 
     def test_calculated_amount_for_brief_uses_signed_final_result_only(self):
         source = "中间值：10000元\n确定性计算结果：−10,000.00元"
-        self.assertTrue(_binding_value_matches(source, {"kind": "amount", "rendered_value": "-10000元"}, brief_amount=True))
-        self.assertFalse(_binding_value_matches(source, {"kind": "amount", "rendered_value": "10000元"}, brief_amount=True))
+        self.assertTrue(_binding_value_matches(source, {"kind": "amount", "rendered_value": "-10000元"}, is_brief=True))
+        self.assertFalse(_binding_value_matches(source, {"kind": "amount", "rendered_value": "10000元"}, is_brief=True))
 
     def test_describe_reports_the_brief_confirmation_exception_and_alias(self):
         contract = describe_contract("delivery-set")
@@ -309,6 +309,22 @@ class LawyerCaseBriefTests(unittest.TestCase):
         rejected = render(self.request, self.workspace)
         self.assertFalse(rejected["ok"], rejected)
         self.assertIn("missing_section", {error["code"] for error in rejected["errors"]})
+
+    def test_front_page_identity_accepts_an_explicit_label_delimited_by_full_stops(self):
+        committed = self.archive.commit({
+            "case_id": self.case_id, "expected_revision": self.revision,
+            "change_summary": "以既有档案字段记载虚构姓名",
+            "changes": [{"operation": "replace", "record_type": "fact", "record_id": "F-001",
+                         "reason": "保留原姓名，仅调整来源记录格式",
+                         "content_markdown": "事实状态：用户陈述。申请人姓名：张三。联系电话：未提供。"}],
+        })
+        self.assertTrue(committed["ok"], committed)
+        self.revision = committed["result"]["revision"]
+        self.request["archive_revision"] = self.revision
+        self.select()
+
+        _, _, text = self.deliver()
+        self.assertIn("当事人：张三", text)
 
     def test_anonymization_changes_only_delivery_then_verified_fact_correction_invalidates_old_brief(self):
         added = self.archive.commit({"case_id": self.case_id, "expected_revision": self.revision,
