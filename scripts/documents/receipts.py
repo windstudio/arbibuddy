@@ -224,10 +224,22 @@ def read_delivery_entries(
         ),
         key=lambda path: path.name,
     )
-    if not children or any(
+    if (not children and delivery_set is None) or any(
         child.is_symlink() or not child.is_dir() for child in children
     ):
         raise ValueError("document.render-v1 canonical 输出目录结构无效")
+
+    if delivery_set is not None:
+        expected_types = delivery_set.get("expected_document_types")
+        if not isinstance(expected_types, list) or not all(
+            isinstance(item, str) and item in DOCUMENT_TYPES for item in expected_types
+        ):
+            raise ValueError("document.delivery-set-v1 expected_document_types 无效")
+        # Canonical folders are keyed by document type and can retain earlier batches.
+        children_by_type = {child.name: child for child in children}
+        if any(document_type not in DOCUMENT_TYPES for document_type in children_by_type):
+            raise ValueError("document.render-v1 canonical 输出目录结构无效")
+        children = [children_by_type[item] for item in expected_types if item in children_by_type]
 
     entries: list[dict[str, Any]] = []
     for output_dir in children:
@@ -375,19 +387,8 @@ def read_delivery_entries(
             }
         )
 
-    if delivery_set is not None:
-        expected_types = delivery_set.get("expected_document_types")
-        if not isinstance(expected_types, list) or not all(
-            isinstance(item, str) for item in expected_types
-        ):
-            raise ValueError("document.delivery-set-v1 expected_document_types 无效")
-        if any(
-            entry["document_type"] not in expected_types for entry in entries
-        ):
-            raise ValueError("document.render-v1 canonical 交付包含 delivery set 之外的文书")
-        entries.sort(key=lambda item: expected_types.index(item["document_type"]))
     states = {entry["delivery_state"] for entry in entries}
-    if len(states) != 1:
+    if len(states) > 1:
         raise ValueError("document.render-v1 canonical 交付状态必须一致")
     return entries
 

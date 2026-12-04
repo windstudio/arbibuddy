@@ -13,7 +13,7 @@ from scripts.runtime_identity import (
     RUNTIME_IDENTITY_SCHEMA_VERSION,
     RuntimeIdentityModule,
 )
-from scripts.platform_adapters.service import install_skill, verify_install
+from scripts.platform_adapters.service import PlatformAdapterError, install_skill, verify_install
 from scripts.version import display_version
 
 
@@ -53,8 +53,11 @@ class RuntimeIdentityModuleTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             try:
                 installed = install_skill(platform="codex", scope="project", target_root=Path(temp), source=ROOT, mode="link")
-            except OSError as error:
-                self.skipTest(f"当前平台不能创建源码链接：{error}")
+            except PlatformAdapterError as error:
+                cause = error.__cause__
+                if isinstance(cause, OSError) and getattr(cause, "winerror", None) == 1314:
+                    self.skipTest("当前 Windows 进程没有创建真实源码链接的权限（WinError 1314）")
+                raise
             skill_root = Path(installed["skill_root"])
             receipt_path = skill_root.parent / "arbibuddy.install.json"
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))

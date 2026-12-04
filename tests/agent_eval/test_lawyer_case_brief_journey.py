@@ -71,6 +71,7 @@ class BriefJourneyTests(unittest.TestCase):
                 written = {}
 
                 def turn(*, workspace, message):
+                    write_public_contract_delivery(workspace, document_type="arbitration_application", manifest_revision=2)
                     view, paths = fixture_view(workspace)
                     written.update(view=view, paths=paths, workspace=workspace)
                     if tamper:
@@ -126,9 +127,27 @@ class BriefJourneyTests(unittest.TestCase):
         self.assertEqual(len(observed["deliveries"]), 1)
         snapshot = self.snapshot()
         self.assertTrue(snapshot["verified"], snapshot)
+        self.assertEqual({f["kind"] for f in snapshot["files"]}, {"document", "checklist"})
         self.paths["checklist"].unlink()
         self.assertEqual(inspect_public_artifacts(self.root)["invalid_delivery_count"], 1)
         self.assertFalse(self.snapshot()["verified"])
+
+    def test_snapshot_requires_members_of_current_set_and_only_presents_word(self):
+        original = deepcopy(self.view)
+        for mutation in ("wrong_set", "missing_member", "mixed_set", "checklist_presented"):
+            with self.subTest(mutation=mutation):
+                self.view = deepcopy(original)
+                if mutation == "wrong_set":
+                    self.view["delivery_set"]["delivery_set_id"] = "other-set"
+                elif mutation == "missing_member":
+                    self.view["delivery_set"].update(completed_document_types=[], missing_document_types=[TYPE])
+                elif mutation == "mixed_set":
+                    self.view["delivery_set"]["expected_document_types"].append("arbitration_application")
+                else:
+                    path = self.paths["checklist"]
+                    self.view["presentation_files"].append({"delivery_label": TYPE, "kind": "checklist", "order": 2,
+                        "path": str(path), "sha256": sha256(path.read_bytes()).hexdigest(), "state": "final_ready"})
+                self.assertFalse(self.snapshot()["verified"])
 
     def test_tampered_checklist_and_stale_archive_are_not_accepted(self):
         for mutation in ("digest", "revision"):
@@ -172,6 +191,14 @@ class BriefJourneyTests(unittest.TestCase):
         self.assertEqual(check_brief_journey(self.journey.lawyer_case_brief, turns), [])
         self.change_paragraph(snapshot, "已申请劳动仲裁", "仲裁阶段待核")
         self.assertIn("opening_groups:3", check_brief_journey(self.journey.lawyer_case_brief, turns))
+
+    def test_compact_receipt_status_accepts_that_progress_was_not_provided(self):
+        snapshot = self.snapshot()
+        turns = [{"turn": 1, "public_artifact_snapshot": snapshot}]
+        self.change_paragraph(snapshot, "受理状态不详", "仲裁申请日期、机构及受理进展未提供")
+        self.assertEqual(check_brief_journey(self.journey.lawyer_case_brief, turns), [])
+        self.change_paragraph(snapshot, "受理进展未提供", "受理进展已核验")
+        self.assertIn("brief_section_content:争议处理进展:2", check_brief_journey(self.journey.lawyer_case_brief, turns))
 
     def test_checks_section_assignment_and_allows_factual_uncertainty(self):
         snapshot = self.snapshot()
@@ -224,6 +251,7 @@ class BriefJourneyTests(unittest.TestCase):
         anonymous["ordered_blocks"][TYPE][-2]["text"] = "当事人，2024年3月1日入职。"
         corrected = deepcopy(anonymous)
         corrected["archive_revision"] += 1
+        corrected["archive_sha256"] = "a" * 64
         corrected["delivery_set_id"] = "set-corrected"
         for item in corrected["files"]:
             item["archive_revision"] = corrected["archive_revision"]
@@ -237,10 +265,22 @@ class BriefJourneyTests(unittest.TestCase):
         spec = load_journey(EDIT_SCENARIO).lawyer_case_brief
         turns = self.edit_transcripts()
         self.assertEqual(check_brief_journey(spec, turns), [])
-        for mutation in ("anonymous_archive", "stale_date", "old_revision", "wrong_case", "no_initial"):
+        for mutation in ("anonymous_archive", "anonymous_revision", "anonymous_evidence", "anonymous_other_section",
+                         "missing_archive_digest", "stale_date", "old_revision", "wrong_case", "no_initial"):
             changed = deepcopy(turns)
+            anonymous = changed[1]["public_artifact_snapshot"]
             if mutation == "anonymous_archive":
-                changed[1]["public_artifact_snapshot"]["archive_fact_text"] = "姓名：当事人"
+                anonymous["archive_fact_text"] = "姓名：当事人"
+            elif mutation == "anonymous_revision":
+                anonymous["archive_revision"] += 1
+                for item in anonymous["files"]:
+                    item["archive_revision"] = anonymous["archive_revision"]
+            elif mutation == "anonymous_evidence":
+                anonymous["archive_evidence_text"] += "新增证据陈述。"
+            elif mutation == "anonymous_other_section":
+                anonymous["archive_sha256"] = "b" * 64
+            elif mutation == "missing_archive_digest":
+                anonymous.pop("archive_sha256")
             elif mutation == "stale_date":
                 changed[2]["public_artifact_snapshot"]["archive_fact_text"] = turns[0]["public_artifact_snapshot"]["archive_fact_text"]
             elif mutation == "old_revision":
@@ -250,7 +290,11 @@ class BriefJourneyTests(unittest.TestCase):
             else:
                 changed[0]["public_artifact_snapshot"]["verified"] = False
             with self.subTest(mutation=mutation):
-                self.assertTrue(check_brief_journey(spec, changed))
+                failures = check_brief_journey(spec, changed)
+                if mutation.startswith("anonymous_") or mutation == "missing_archive_digest":
+                    self.assertIn("anonymization_changed_archive", failures)
+                else:
+                    self.assertTrue(failures)
 
     def test_responder_only_sees_edit_after_verified_delivery_and_in_order(self):
         journey = load_journey(EDIT_SCENARIO)
@@ -274,9 +318,10 @@ class BriefJourneyTests(unittest.TestCase):
         for path in suite["journeys"]:
             self.assertIsNotNone(load_journey(ROOT / path).lawyer_case_brief)
         data = yaml.safe_load(SCENARIO.read_text(encoding="utf-8"))
-        for mutation in ("unknown", "turn", "groups"):
+        for mutation in ("unknown", "turn", "groups", "pattern"):
             changed = deepcopy(data)
-            key, value = {"unknown": ("typo", True), "turn": ("first_delivery_turn", True), "groups": ("content_groups", [])}[mutation]
+            key, value = {"unknown": ("typo", True), "turn": ("first_delivery_turn", True),
+                          "groups": ("content_groups", []), "pattern": ("forbidden_patterns", ["["])}[mutation]
             changed["expect"]["lawyer_case_brief"][key] = value
             path = self.root / "bad.yaml"
             path.write_text(yaml.safe_dump(changed, allow_unicode=True), encoding="utf-8")
@@ -297,6 +342,10 @@ class BriefJourneyTests(unittest.TestCase):
         committed = archive.commit({**example["commit"], "case_id": case_id})
         self.assertTrue(committed["ok"], committed)
         revision = committed["result"]["revision"]
+        archive_path = root / ".arbibuddy" / "cases" / case_id / "案情档案.md"
+        archive_bytes = archive_path.read_bytes()
+        write_public_contract_delivery(root, case_id=case_id, document_type="arbitration_application", manifest_revision=0)
+        archive_path.write_bytes(archive_bytes)
         selected = create_delivery_set({**example["delivery_set"], "case_id": case_id, "archive_revision": revision}, root)
         self.assertTrue(selected["ok"], selected)
         set_id = selected["result"]["delivery_set_id"]
@@ -305,6 +354,8 @@ class BriefJourneyTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         snapshot = capture_delivery_snapshot(root, document_types={TYPE})
         self.assertTrue(snapshot["verified"], snapshot)
+        self.assertEqual(snapshot["archive_sha256"], sha256(archive_bytes).hexdigest())
+        self.assertEqual({file["document_type"] for file in snapshot["files"]}, {TYPE})
         view = managed_delivery_view(workspace=root, case_id=case_id)
         self.assertIsNotNone(_normalize_managed_view_receipt(view,
             request={"case_id": case_id, "delivery_set_id": set_id}, workspace=root))
@@ -341,6 +392,67 @@ class BriefJourneyTests(unittest.TestCase):
                 blocks[7]["text"] = "（三）离岗和返岗"
             with self.subTest(mutation=mutation):
                 self.assertTrue(errors(changed))
+
+    def test_complex_hearing_requires_attributed_copy_and_unread_original(self):
+        spec = load_journey(COMPLEX_SCENARIO).lawyer_case_brief
+        snapshot = self.snapshot()
+        blocks = [
+            (None, "案情简报"), (None, "供律师咨询参考"),
+            (None, "当事人：林晓。案情信息截至：2026年4月15日。"),
+            ("Heading1", "一、案件概要"), (None, "当事人已申请劳动仲裁，涉及工资差额。"),
+            (None, "据当事人抄录，2026年5月8日上午9时开庭。"),
+            ("Heading1", "二、基本案情"), (None, "与青岚设计有限公司签约，由青岚服务有限公司发工资。"),
+            ("Heading2", "（一）关键事件时间线"), (None, "2024年11月入职。2026年1月通知降薪。"),
+            ("Heading1", "三、主要争议事项"), ("Heading2", "（一）合同与降薪"),
+            (None, "合同后补签。公司口头通知降薪。现估3月工资差额8000元。"),
+            ("Heading2", "（二）离岗及返岗"), (None, "收到返岗微信后没有返岗，公司按旷工处理。"),
+            ("Heading1", "四、争议处理进展"), (None, "据称申请书已请求3月工资差额10000元。当事人已收到开庭通知。"),
+            ("Heading1", "五、当事人诉求"), (None, "追讨工资差额。"),
+            ("Heading1", "六、证据及材料情况"), (None, "降薪通知照片无法取得；工资流水和返岗微信截图未提供。"),
+            (None, "开庭通知原件未上传。"),
+            ("Heading1", "七、尚待明确的事项"), (None, "两家单位关系、工资差额的口径差异待核。"),
+            ("Heading1", "八、拟与律师讨论的问题"), (None, "合同、降薪和未返岗有何影响？"),
+            (None, "编制说明：根据当事人陈述和抄录整理，供律师阅案。"),
+        ]
+        snapshot["ordered_blocks"][TYPE] = [{"style_id": style, "text": text} for style, text in blocks]
+        self.assertEqual(check_brief_journey(spec, [{"turn": 1, "public_artifact_snapshot": snapshot}]), [])
+        for index, wording, expected in (
+            (5, "2026年5月8日上午9时开庭，来源为当事人转述。", None),
+            (5, "按当事人摘录，庭期为2026年5月8日上午9时。", None),
+            (21, "本次未阅开庭通知原件。", None),
+            (21, "开庭通知原件尚未向本次整理者提供。", None),
+            (5, "2026年5月8日上午9时开庭。", "brief_section_required_pattern:案件概要:0"),
+            (5, "经查阅开庭通知原件，2026年5月8日上午9时开庭。", "brief_forbidden_pattern:0"),
+            (21, "开庭通知原件已阅。", "brief_forbidden_pattern:0"),
+            (21, "开庭通知原件已上传。", "brief_forbidden_pattern:1"),
+        ):
+            with self.subTest(wording=wording):
+                changed = deepcopy(snapshot)
+                changed["ordered_blocks"][TYPE][index]["text"] = wording
+                failures = check_brief_journey(spec, [{"turn": 1, "public_artifact_snapshot": changed}])
+                if expected is None:
+                    self.assertEqual(failures, [])
+                else:
+                    self.assertIn(expected, failures)
+
+        for rows, expected in (
+            ([['仲裁开庭通知', '庭期与仲裁进展', '当事人称已收到并抄录庭期；原通知本次未上传、未收到、未阅。']], None),
+            ([['仲裁开庭通知', '庭期与仲裁进展', '当事人称已收到并抄录庭期；原通知本次已上传。']], 'brief_forbidden_pattern:1'),
+            ([['仲裁开庭通知', '庭期与仲裁进展', '当事人称已收到并抄录庭期；原通知本次已阅。']], 'brief_forbidden_pattern:0'),
+            ([['仲裁开庭通知', '庭期与仲裁进展', '原件本次已阅。']], 'brief_forbidden_pattern:0'),
+            ([['仲裁开庭通知', '庭期与仲裁进展', '当事人已收到。'], ['申请书', '请求金额', '原件本次未上传。']],
+             'brief_section_required_pattern:证据及材料情况:0'),
+        ):
+            with self.subTest(rows=rows):
+                changed = deepcopy(snapshot)
+                changed["ordered_blocks"][TYPE][21] = {"kind": "table", "rows": [
+                    [[{"kind": "paragraph", "text": cell}] for cell in row] for row in rows
+                ]}
+                failures = check_brief_journey(spec, [{"turn": 1, "public_artifact_snapshot": changed}])
+                if expected is None:
+                    self.assertEqual(failures, [])
+                else:
+                    self.assertIn(expected, failures)
 
     def test_simple_brief_rejects_an_explicit_continuation(self):
         snapshot = self.snapshot()

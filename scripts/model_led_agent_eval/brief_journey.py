@@ -22,13 +22,22 @@ def _valid_groups(groups):
     )
 
 
+def _valid_patterns(patterns):
+    if not isinstance(patterns, list) or not patterns:
+        return False
+    try:
+        return all(isinstance(pattern, str) and pattern.strip() and re.compile(pattern) for pattern in patterns)
+    except re.error:
+        return False
+
+
 def validate_brief_spec(value, *, facts, initial, initial_fact_ids, max_turns,
                         deliveries, phone_correction):
     if value is None:
         return None
     from . import JourneyError
     allowed = {"first_delivery_turn", "content_groups", "opening_groups", "forbidden_content",
-               "forbidden_archive_evidence", "amount_attributions", "structure", "section_expectations", "edits"}
+               "forbidden_archive_evidence", "forbidden_patterns", "amount_attributions", "structure", "section_expectations", "edits"}
     if not isinstance(value, Mapping) or set(value) - allowed:
         raise JourneyError("lawyer_case_brief 存在未知字段或不是对象")
     turn = value.get("first_delivery_turn")
@@ -44,14 +53,17 @@ def validate_brief_spec(value, *, facts, initial, initial_fact_ids, max_turns,
     assertions = value.get("section_expectations", {})
     if not isinstance(assertions, Mapping) or any(
         not isinstance(heading, str) or not heading.strip() or not isinstance(assertion, Mapping)
-        or not assertion or set(assertion) - {"required", "forbidden", "ordered"}
+        or not assertion or set(assertion) - {"required", "forbidden", "ordered", "required_patterns"}
         or ("required" in assertion and not _valid_groups(assertion["required"]))
+        or ("required_patterns" in assertion and not _valid_patterns(assertion["required_patterns"]))
         or ("ordered" in assertion and (not _valid_groups(assertion["ordered"]) or len(assertion["ordered"]) < 2))
         or ("forbidden" in assertion and (not isinstance(assertion["forbidden"], list)
             or any(not isinstance(s, str) or not s.strip() for s in assertion["forbidden"])))
         for heading, assertion in assertions.items()
     ):
-        raise JourneyError("section_expectations 须为标题到 required、ordered 词组或 forbidden 词语的映射")
+        raise JourneyError("section_expectations 须为标题到 required、ordered 词组、forbidden 词语或 required_patterns 正则的映射")
+    if "forbidden_patterns" in value and not _valid_patterns(value["forbidden_patterns"]):
+        raise JourneyError("lawyer_case_brief.forbidden_patterns 须为有效正则列表")
     for key in ("forbidden_content", "forbidden_archive_evidence"):
         markers = value.get(key, [])
         if not isinstance(markers, list) or any(not isinstance(s, str) or not s.strip() for s in markers):
@@ -125,13 +137,20 @@ def _normalize_dates(text):
         lambda m: f"{m[1]}年{int(m[2])}月{int(m[3])}日", text)
 
 
+def _assertion_text(block):
+    if block.get("kind") == "table":
+        # A material and its status may occupy different cells of one row.
+        return "\n".join("\t".join(" ".join(_text_leaves(cell)) for cell in row) for row in block["rows"])
+    return "\n".join(_text_leaves(block))
+
+
 def _brief_sections(blocks):
     """Read section titles and their content from actual Word paragraph styles."""
     names, titles, contents, opening = [], [], {}, []
     chapter, child = None, None
     subheadings = []
     for block in blocks:
-        text = "\n".join(_text_leaves(block)).strip()
+        text = _assertion_text(block).strip()
         if not text:
             continue
         style = block.get("style_id")
@@ -159,7 +178,8 @@ def _brief_sections(blocks):
 
 def _content_errors(snapshot, spec):
     text = _text(snapshot)
-    names, titles, sections, opening_lines, subheadings = _brief_sections(snapshot["ordered_blocks"]["lawyer_case_brief"])
+    blocks = snapshot["ordered_blocks"]["lawyer_case_brief"]
+    names, titles, sections, opening_lines, subheadings = _brief_sections(blocks)
     opening = "\n".join(opening_lines)
     failures = []
     if (opening_lines[:2] != ["案情简报", "供律师咨询参考"] or titles[:1] != ["案件概要"]
@@ -189,6 +209,9 @@ def _content_errors(snapshot, spec):
         for index, group in enumerate(assertions.get("required", [])):
             if not any(marker in content for marker in group):
                 failures.append(f"brief_section_content:{heading}:{index}")
+        for index, pattern in enumerate(assertions.get("required_patterns", [])):
+            if not re.search(pattern, content):
+                failures.append(f"brief_section_required_pattern:{heading}:{index}")
         for marker in assertions.get("forbidden", []):
             if marker in content:
                 failures.append(f"brief_section_forbidden:{heading}:{marker}")
@@ -209,6 +232,10 @@ def _content_errors(snapshot, spec):
     for marker in ("面谈优先核对", *spec.get("forbidden_content", [])):
         if marker in text:
             failures.append("forbidden_content:" + marker)
+    pattern_text = "\n".join(_assertion_text(block) for block in blocks)
+    for index, pattern in enumerate(spec.get("forbidden_patterns", [])):
+        if re.search(pattern, pattern_text):
+            failures.append(f"brief_forbidden_pattern:{index}")
     archive_markers = spec.get("forbidden_archive_evidence", [])
     archive_evidence = snapshot.get("archive_evidence_text")
     if archive_markers:
@@ -258,10 +285,16 @@ def check_brief_journey(spec, transcripts):
             failures.append("edit_document_value")
         if before_text.replace(old, new) != after_text:
             failures.append("edit_unrelated_content_changed")
-        old_facts, new_facts = (_normalize_dates(s.get("archive_fact_text", "")) for s in (before, after))
+        new_facts = _normalize_dates(after.get("archive_fact_text", ""))
         if edit["kind"] == "anonymize":
-            if old_facts != new_facts or old not in new_facts:
-                failures.append("anonymization_changed_facts")
+            digest = before.get("archive_sha256")
+            if (re.fullmatch(r"[0-9a-f]{64}", str(digest)) is None
+                or digest != after.get("archive_sha256")
+                or before["archive_revision"] != after["archive_revision"]
+                or before.get("archive_fact_text") != after.get("archive_fact_text")
+                or before.get("archive_evidence_text") != after.get("archive_evidence_text")
+                or old not in new_facts):
+                failures.append("anonymization_changed_archive")
         else:
             if new not in new_facts or old in new_facts:
                 failures.append("correction_not_archived")

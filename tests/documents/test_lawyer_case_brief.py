@@ -33,6 +33,25 @@ class BriefSourceAmountTests(unittest.TestCase):
                         {"kind": "fact_amount", "rendered_value": f"{amount}元"}, brief_amount=True))
         self.assertTrue(scaled_source_amount_matches("材料记载：-1,234.5万元", Decimal("-12345000")))
 
+    def test_calculated_amount_for_brief_uses_signed_final_result_only(self):
+        source = "中间值：10000元\n确定性计算结果：−10,000.00元"
+        self.assertTrue(_binding_value_matches(source, {"kind": "amount", "rendered_value": "-10000元"}, brief_amount=True))
+        self.assertFalse(_binding_value_matches(source, {"kind": "amount", "rendered_value": "10000元"}, brief_amount=True))
+
+    def test_describe_reports_the_brief_confirmation_exception_and_alias(self):
+        contract = describe_contract("delivery-set")
+        self.assertIn("brief-only external_final set can use []", contract["input"]["confirmation_refs"])
+        for kind, allows_alias in (("lawyer_case_brief", True), ("arbitration_application", False)):
+            fields = describe_contract("render", document_type=kind)["input"]["fields"]
+            aliases = [field for field in fields if field["name"] == "brief_party_alias"]
+            edits = [field for field in fields if field["name"] == "brief_edit"]
+            if allows_alias:
+                self.assertEqual(aliases, [{"name": "brief_party_alias", "required": False, "type": "string"}])
+                self.assertEqual(edits, [{"name": "brief_edit", "required": False, "type": "object"}])
+            else:
+                self.assertEqual(aliases, [])
+                self.assertEqual(edits, [])
+
 
 class LawyerCaseBriefTests(unittest.TestCase):
     def setUp(self):
@@ -224,20 +243,72 @@ class LawyerCaseBriefTests(unittest.TestCase):
         self.assertFalse(rejected["ok"])
         self.assertIn("binding_mismatch", {error["code"] for error in rejected["errors"]})
 
-    def test_render_rejects_positive_amount_bound_to_negative_source(self):
+    def test_render_preserves_source_body_and_occurrence_signs(self):
+        for source in ("-10000元", "－1万元", "负0.0001亿元"):
+            with self.subTest(source=source):
+                self.assert_negative_source_render(source, "10000元")
+
+    def assert_negative_source_render(self, source, amount):
         committed = self.archive.commit({"case_id": self.case_id, "expected_revision": self.revision,
             "change_summary": "记录虚构负差额材料", "changes": [{"operation": "replace", "record_type": "claim",
                 "record_id": "CL-001", "reason": "按材料核实负差额",
-                "content_markdown": "材料状态：已阅\n申请书记载3月工资差额为-1万元。"}]})
+                "content_markdown": f"材料状态：已阅\n申请书记载3月工资差额为{source}。"}]})
         self.assertTrue(committed["ok"], committed)
         self.revision = committed["result"]["revision"]
         self.request["archive_revision"] = self.revision
         self.select()
+        request = deepcopy(self.request)
         rejected = render(self.request, self.workspace)
-        self.assertFalse(rejected["ok"], rejected)
+        self.assertFalse(rejected["ok"], "丢弃来源负号仍通过渲染")
         self.assertTrue(any(error["code"] == "binding_mismatch"
                             and error["path"].endswith("rendered_value")
                             for error in rejected["errors"]), rejected)
+        binding = next(item for item in self.request["locked_bindings"] if item["archive_record_ref"] == "CL-001")
+        section = next(item for item in self.request["sections"]
+                       if item["section_id"] == binding["occurrences"][0]["section_id"])
+        occurrence = binding["occurrences"][0]
+        binding["rendered_value"] = f"-{amount}"
+        occurrence["text"] = occurrence["text"].replace(amount, f"-{amount}")
+        rejected = render(self.request, self.workspace)
+        self.assertFalse(rejected["ok"], "正数正文与负数定位仍通过渲染")
+        self.assertIn("binding_mismatch", {error["code"] for error in rejected["errors"]})
+        section["full_text"] = section["full_text"].replace(amount, f"-{amount}")
+        self.assertIn(f"-{amount}", self.deliver()[2])
+        occurrence["text"] = occurrence["text"].replace(f"-{amount}", amount)
+        rejected = render(self.request, self.workspace)
+        self.assertFalse(rejected["ok"], "仅匹配金额子串仍通过渲染")
+        self.assertIn("binding_mismatch", {error["code"] for error in rejected["errors"]})
+        self.request = request
+
+    def test_front_page_identity_requires_its_own_archive_binding(self):
+        base = deepcopy(self.request)
+        for name in ("张三", "李四", "当事人"):
+            with self.subTest(name=name):
+                self.request = deepcopy(base)
+                self.request["sections"][0]["full_text"] = self.request["sections"][0]["full_text"].replace("张三", name)
+                self.request["locked_bindings"] = [item for item in self.request["locked_bindings"]
+                                                   if item["kind"] != "party"]
+                rejected = render(self.request, self.workspace)
+                self.assertFalse(rejected["ok"], "当事人缺少档案绑定仍通过渲染")
+                self.assertIn("binding_mismatch", {error["code"] for error in rejected["errors"]})
+
+        self.request = deepcopy(base)
+        self.request["sections"][0]["full_text"] += "\n当事人：李四"
+        rejected = render(self.request, self.workspace)
+        self.assertIn("brief_party_identity_mismatch", {error.get("reason") for error in rejected["errors"]})
+
+        self.request = base
+        party = next(item for item in base["locked_bindings"] if item["rendered_value"] == "当事人：张三")
+        party.update(rendered_value="当事人：青岚设计有限公司", archive_record_ref="F-002")
+        self.request["sections"][0]["full_text"] = self.request["sections"][0]["full_text"].replace("张三", "青岚设计有限公司")
+        rejected = render(self.request, self.workspace)
+        self.assertIn("brief_party_identity_mismatch", {error.get("reason") for error in rejected["errors"]})
+
+    def test_damaged_metadata_section_returns_a_contract_error(self):
+        self.request["sections"] = [None]
+        rejected = render(self.request, self.workspace)
+        self.assertFalse(rejected["ok"], rejected)
+        self.assertIn("missing_section", {error["code"] for error in rejected["errors"]})
 
     def test_anonymization_changes_only_delivery_then_verified_fact_correction_invalidates_old_brief(self):
         added = self.archive.commit({"case_id": self.case_id, "expected_revision": self.revision,
@@ -252,15 +323,27 @@ class LawyerCaseBriefTests(unittest.TestCase):
             "occurrences": [{"section_id": "background", "text": "当事人称2024年3月1日入职"}]})
         self.deliver()
         before = self.archive.read(self.case_id)["result"]
+        source = managed_edit_context(workspace=self.workspace, case_id=self.case_id)["result"]["documents"][0]["source"]
+        self.request["brief_edit"] = {"source_sha256": source["sha256"], "old_text": "张三", "new_text": "当事人"}
         self.request["sections"][0]["full_text"] = self.request["sections"][0]["full_text"].replace("当事人：张三", "当事人：当事人")
-        self.request["locked_bindings"] = [item for item in self.request["locked_bindings"] if item["archive_record_ref"] != "F-001"]
+        self.request["brief_party_alias"] = "当事人"
+        original_text = self.request["sections"][2]["full_text"]
+        self.request["sections"][2]["full_text"] += "\n张三确认。"
+        rejected = render(self.request, self.workspace)
+        self.assertIn("brief_party_identity_mismatch", {error.get("reason") for error in rejected["errors"]})
+        self.request["sections"][2]["full_text"] = original_text
         _, _, text = self.deliver()
         self.assertNotIn("张三", text)
         self.assertIn("当事人：当事人", text)
         self.assertEqual(self.archive.read(self.case_id)["result"], before)
+        source = managed_edit_context(workspace=self.workspace, case_id=self.case_id)["result"]["documents"][0]["source"]
+        canonical = Path(source["canonical_docx"])
+        previous_document = canonical.read_bytes()
+        guard = {"source_sha256": source["sha256"], "old_text": "2024年3月1日", "new_text": "2024年2月29日"}
+        self.request["brief_edit"] = guard
         corrected = self.archive.commit({"case_id": self.case_id, "expected_revision": self.revision,
             "change_summary": "用户核实后纠正入职日期", "changes": [{"operation": "replace", "record_type": "fact", "record_id": "F-006",
-                "reason": "用户核实后明确更正入职日期", "content_markdown": "事实状态：用户陈述\n入职日期：2024年2月29日。用户核实后更正。"}]})
+                "reason": "用户核实后明确更正入职日期", "content_markdown": "事实状态：用户陈述\n入职日期：2024年2月29日。原记2024年3月1日为误记。"}]})
         self.assertTrue(corrected["ok"], corrected)
         self.assertTrue(managed_delivery_view(workspace=self.workspace, case_id=self.case_id)["stopped"])
         self.revision = corrected["result"]["revision"]
@@ -271,9 +354,40 @@ class LawyerCaseBriefTests(unittest.TestCase):
             if binding["archive_record_ref"] == "F-006":
                 binding["rendered_value"] = "2024年2月29日"
                 binding["occurrences"][0]["text"] = "当事人称2024年2月29日入职"
+        rejected = render(self.request, self.workspace)
+        self.assertIn("brief_edit_obsolete_date_in_source", {error.get("reason") for error in rejected["errors"]})
+        self.assertEqual(canonical.read_bytes(), previous_document)
+        cleaned = self.archive.commit({"case_id": self.case_id, "expected_revision": self.revision,
+            "change_summary": "更正入职日期记录的表述", "changes": [{"operation": "replace", "record_type": "fact", "record_id": "F-006",
+                "reason": "把原记日期2024年3月1日及更正过程移入理由",
+                "content_markdown": "事实状态：用户陈述\n入职日期：2024年2月29日。用户核实后更正。"}]})
+        self.assertTrue(cleaned["ok"], cleaned)
+        self.revision = cleaned["result"]["revision"]
+        self.request["archive_revision"] = self.revision
+        self.select()
+        for index, mutated in (
+            (-1, self.request["sections"][-1]["full_text"] + "劳动合同本次未收到、未阅。"),
+            (2, self.request["sections"][2]["full_text"].replace("入职经过：", "据当事人核对劳动合同，")),
+            (5, self.request["sections"][5]["full_text"].replace("### 尚待明确的事项",
+                "| 劳动合同 | 入职日期 | 本次未收到、未阅 |\n### 尚待明确的事项")),
+        ):
+            with self.subTest(section=index):
+                section = self.request["sections"][index]
+                original = section["full_text"]
+                self.assertNotEqual(original, mutated)
+                section["full_text"] = mutated
+                rejected = render(self.request, self.workspace)
+                self.assertIn("brief_edit_scope_changed", {error.get("reason") for error in rejected["errors"]})
+                self.assertEqual(canonical.read_bytes(), previous_document)
+                section["full_text"] = original
+        self.request["brief_edit"] = {**guard, "source_sha256": "0" * 64}
+        rejected = render(self.request, self.workspace)
+        self.assertIn("brief_edit_source_unavailable", {error.get("reason") for error in rejected["errors"]})
+        self.request["brief_edit"] = guard
         _, _, text = self.deliver()
         self.assertIn("2024年2月29日", text)
         self.assertNotIn("2024年3月1日", text)
+        self.deliver()  # Replay succeeds after the source DOCX has been replaced.
 
     def test_conversation_date_cannot_be_bound_as_the_brief_cutoff(self):
         updated = self.archive.commit({

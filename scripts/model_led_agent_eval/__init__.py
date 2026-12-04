@@ -10,6 +10,7 @@ import ctypes
 from calendar import monthrange
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 import hashlib
 import json
 import os
@@ -1306,6 +1307,9 @@ def run_journey(
     path_for_io(temp).mkdir(parents=True, exist_ok=True)
     run_dir = temp / f"{journey.id}-{platform}-{uuid4().hex[:12]}"
     workspace = run_dir / "workspace"
+    observe_workspace = _observe_workspace
+    if journey.lawyer_case_brief is not None:
+        observe_workspace = partial(_observe_workspace, document_types={"lawyer_case_brief"})
     responder_workspace = run_dir / "scenario-responder-workspace"
     path_for_io(workspace).mkdir(parents=True)
     path_for_io(responder_workspace).mkdir(parents=True)
@@ -1667,7 +1671,7 @@ def run_journey(
                     "runtime_event_summary": runtime_event_summary,
                 }
             )
-            observation = _observe_workspace(workspace)
+            observation = observe_workspace(workspace)
             if journey.postdelivery_phone_correction is not None:
                 from .postdelivery import capture_delivery_snapshot
                 transcripts[-1]["public_artifact_snapshot"] = capture_delivery_snapshot(workspace)
@@ -1773,7 +1777,7 @@ def run_journey(
                     observation["delivery_degraded"] = True
                 break
         if not observation:
-            observation = _observe_workspace(workspace)
+            observation = observe_workspace(workspace)
         assessment = oracle.evaluate(
             JourneyPublicState(
                 journey=journey,
@@ -1834,7 +1838,7 @@ def run_journey(
                         failure_message = "ScenarioResponder 关闭失败"
 
     try:
-        observation = _observe_workspace(workspace)
+        observation = observe_workspace(workspace)
     except (OSError, ValueError) as error:
         observation = {"inspection_error_count": 1}
         runtime_diagnostic["final_observation_error"] = {
@@ -4581,8 +4585,8 @@ def _response_text(
     return stdout.strip()
 
 
-def _observe_workspace(workspace: Path) -> dict[str, Any]:
-    snapshot = inspect_public_artifacts(workspace)
+def _observe_workspace(workspace: Path, *, document_types: set[str] | None = None) -> dict[str, Any]:
+    snapshot = inspect_public_artifacts(workspace, document_types=document_types)
     archives = snapshot["case_archives"]
     deliveries = snapshot["deliveries"]
     return {

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import redirect_stdout
 from io import StringIO
 import json
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts.documents.public import render
+from scripts.documents.public import create_delivery_set, describe_contract, render
 from scripts.documents import runtime_cli
 from scripts.documents.runtime_cli import main
 from tests.documents.test_model_led_document_render import (
@@ -40,7 +42,7 @@ class DocumentRuntimeCliTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertEqual(result["errors"][0]["code"], "document_runtime_unavailable")
             self.assertEqual(result["result"]["next_action"], "prepare_document_environment")
-            self.assertEqual(result["result"]["requirements_file"], str(root / "requirements-documents.txt"))
+            self.assertEqual(Path(result["result"]["requirements_file"]), root / "requirements-documents.txt")
             discovery.assert_not_called()
             probe.assert_called_once()
             self.assertEqual(list(root.iterdir()), [])
@@ -57,8 +59,33 @@ class DocumentRuntimeCliTests(unittest.TestCase):
             try:
                 link.symlink_to(outside, target_is_directory=True)
             except OSError as error:
-                self.skipTest(f"environment cannot create symlink: {type(error).__name__}")
+                code = getattr(error, "winerror", None) or error.errno
+                self.skipTest(f"environment cannot create symlink: {type(error).__name__} ({code})")
+            self.assertEqual((link / "Scripts/python.exe").resolve(), (outside / "Scripts/python.exe").resolve())
             self.assertEqual(runtime_cli._workbuddy_python_candidates(root, require_owned_skill=True), ())
+
+    def test_managed_environment_rejects_a_resolved_interpreter_outside_workbuddy_root(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            workbuddy = directory / ".workbuddy"
+            skill_root = workbuddy / "skills/arbibuddy"
+            skill_root.mkdir(parents=True)
+            environments = workbuddy / "binaries/python/envs"
+            primary = environments / "arbibuddy/Scripts/python.exe"
+            fallback = environments / "default/Scripts/python.exe"
+            outside = directory / "outside/python.exe"
+            for candidate in (primary, fallback, outside):
+                candidate.parent.mkdir(parents=True)
+                candidate.touch()
+
+            resolve = Path.resolve
+
+            def resolve_candidate(path, *args, **kwargs):
+                return resolve(outside if path == primary else path, *args, **kwargs)
+
+            with patch.object(Path, "resolve", autospec=True, side_effect=resolve_candidate):
+                candidates = runtime_cli._workbuddy_python_candidates(skill_root, require_owned_skill=True)
+            self.assertEqual(candidates, (fallback.resolve(),))
 
     def test_dependency_probe_scrubs_python_paths_and_rejects_invalid_or_timed_out_receipt(self):
         with patch.object(runtime_cli.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout='{"verified":true,"mode":"unknown"}')) as run:
@@ -177,15 +204,13 @@ class DocumentRuntimeCliTests(unittest.TestCase):
 
             discover.assert_called_once()
             probe.assert_called_once_with(target)
-            execv.assert_called_once_with(
-                str(target.resolve()),
-                [
-                    str(target.resolve()),
-                    "-m",
-                    "scripts.documents.runtime_cli",
-                    *argv,
-                ],
-            )
+            execv.assert_called_once()
+            executable, command = execv.call_args.args
+            self.assertFalse(execv.call_args.kwargs)
+            expected = target.resolve()
+            self.assertEqual(Path(executable), expected)
+            self.assertEqual(Path(command[0]), expected)
+            self.assertEqual(command[1:], ["-m", "scripts.documents.runtime_cli", *argv])
 
     def test_packaged_runtime_bootstrap_loop_guard_fails_closed_without_restart(self):
         with TemporaryDirectory() as temp:
@@ -274,6 +299,88 @@ class DocumentRuntimeCliTests(unittest.TestCase):
             self.assertFalse(view["stopped"], view)
             self.assertEqual(view["delivery_set"]["delivery_set_id"], delivery_id)
             self.assertEqual(len(view["present_files_arguments"]["files"]), 4)
+
+    def test_view_delivers_brief_after_arbitration_bundle_without_replacing_it(self):
+        with TemporaryDirectory() as temp:
+            workspace = Path(temp)
+            archive, case_id, revision = _create_archive(workspace)
+
+            def select(mode, template):
+                response = create_delivery_set({
+                    "case_id": case_id, "archive_revision": revision,
+                    "mode": mode, "requested_templates": [template], "confirmation_refs": [],
+                }, workspace)
+                self.assertTrue(response["ok"], response)
+                return response["result"]["delivery_set_id"]
+
+            def view(delivery_id):
+                completed = subprocess.run(
+                    [sys.executable, "-B", "-X", "utf8", "-m", "scripts.documents.runtime_cli",
+                     "--workspace", str(workspace), "view", "--json", json.dumps({
+                         "case_id": case_id, "delivery_set_id": delivery_id,
+                     })],
+                    capture_output=True, encoding="utf-8", timeout=20,
+                )
+                self.assertTrue(completed.stdout, completed.stderr)
+                return completed.returncode, json.loads(completed.stdout)
+
+            prior_id = select("candidate", "labor-arbitration-application")
+            for build_request in (_application_request, _evidence_request):
+                request = build_request(case_id, revision, mode="candidate")
+                response = render({**request, "delivery_set_id": prior_id}, workspace)
+                self.assertTrue(response["ok"], response)
+
+            code, prior_view = view(prior_id)
+            self.assertEqual(code, 0, prior_view)
+            prior_types = [item["delivery_label"] for item in prior_view["presentation_files"]]
+            self.assertEqual(prior_types, ["arbitration_application"] * 2 + ["evidence_catalog"] * 2)
+            output_root = Path(prior_view["presentation_files"][0]["path"]).parents[1]
+            prior_files = {path: path.read_bytes() for path in output_root.glob("*/*")}
+
+            brief_example = describe_contract("render", document_type="lawyer_case_brief")["examples"]["worked_example"]
+            committed = archive.commit({
+                **brief_example["commit"], "case_id": case_id, "expected_revision": revision,
+            })
+            self.assertTrue(committed["ok"], committed)
+            revision = committed["result"]["revision"]
+            new_id = select("external_final", "lawyer-case-brief")
+            code, incomplete = view(new_id)
+            self.assertEqual(code, 2, incomplete)
+            self.assertEqual(incomplete["error_code"], "delivery_set_incomplete")
+            self.assertEqual(incomplete["delivery_set"]["missing_document_types"], ["lawyer_case_brief"])
+            self.assertEqual(incomplete["present_files_arguments"]["files"], [])
+
+            record_counts = Counter()
+            actual_records = {}
+            for record_id in committed["result"]["generated_record_ids"]:
+                prefix = record_id.split("-", 1)[0]
+                record_counts[prefix] += 1
+                actual_records[f"{prefix}-{record_counts[prefix]:03}"] = record_id
+            request = brief_example["render_requests"][0]
+            for binding in request["locked_bindings"]:
+                binding["archive_record_ref"] = actual_records[binding["archive_record_ref"]]
+            response = render({
+                **request, "case_id": case_id, "archive_revision": revision, "delivery_set_id": new_id,
+            }, workspace)
+            self.assertTrue(response["ok"], response)
+            self.assertEqual(response["result"]["delivery_state"], "final_ready")
+
+            code, brief_view = view(new_id)
+            self.assertEqual(code, 0, brief_view)
+            self.assertEqual(brief_view["delivery_state"], "final_ready")
+            self.assertEqual(brief_view["delivery_set"]["completed_document_types"], ["lawyer_case_brief"])
+            self.assertEqual(brief_view["present_files_arguments"]["files"], [response["result"]["canonical_docx"]])
+            self.assertEqual({path: path.read_bytes() for path in prior_files}, prior_files)
+
+            manifest_path = next((output_root / "lawyer_case_brief").glob("*.json"))
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["delivery_set_id"] = prior_id
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            code, invalid = view(new_id)
+            self.assertEqual(code, 2, invalid)
+            self.assertEqual(invalid["error_code"], "invalid_model_delivery")
+            self.assertIn("机器交付清单未绑定当前 delivery set", invalid["reason"])
+            self.assertEqual(invalid["present_files_arguments"]["files"], [])
 
     def test_delivery_set_consumes_managed_runtime_input(self):
         with TemporaryDirectory() as temp:

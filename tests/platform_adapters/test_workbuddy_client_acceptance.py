@@ -2702,7 +2702,7 @@ class WorkBuddyClientAcceptanceTests(unittest.TestCase):
 
             original = deliver("initial")
             request["sections"][0]["full_text"] = request["sections"][0]["full_text"].replace("当事人：张三", "当事人：当事人")
-            request["locked_bindings"] = [item for item in request["locked_bindings"] if item["archive_record_ref"] != "F-001"]
+            request["brief_party_alias"] = "当事人"
             revised = deliver("anonymized")
             user_edit = {"type": "message", "role": "user", "content": "请将简报中的张三改为当事人。"}
             beginning = [{"type": "function_call", "id": "skill", "name": "Skill", "arguments": {"skill": "arbibuddy"}},

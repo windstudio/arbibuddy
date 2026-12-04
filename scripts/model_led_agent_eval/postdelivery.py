@@ -1,4 +1,4 @@
-"""Read-only, opt-in observer for the post-delivery phone scenario.
+"""Read-only observer for scenarios that track a managed delivery across turns.
 
 Snapshots belong to Harness evidence in a fictional workspace, never to the
 installed Skill. OOXML blocks are read independently of the SUT's edit-context.
@@ -43,7 +43,7 @@ def capture_delivery_snapshot(workspace: Path, *, document_types=None) -> dict:
     try:
         from scripts.documents.view import managed_delivery_view
         root = Path(workspace).resolve()
-        observed = inspect_public_artifacts(root)
+        observed = inspect_public_artifacts(root, document_types=expected_types)
         if any(value for key, value in observed.items() if key.endswith("_count")):
             raise ValueError("independent_artifact_validation_failed")
         archives = observed["case_archives"]
@@ -67,11 +67,19 @@ def capture_delivery_snapshot(workspace: Path, *, document_types=None) -> dict:
                 archive_sections["archive_evidence_text"] = evidence_section.group(1)
         view = managed_delivery_view(workspace=root, case_id=case_id)
         expected_presented = sum(1 if kind == "lawyer_case_brief" else 2 for kind in expected_types)
-        if view.get("stopped") or len(view.get("presentation_files", [])) != expected_presented:
+        if (view.get("stopped") or view.get("case_id") != case_id
+                or view.get("current_archive_revision") != revision
+                or len(view.get("presentation_files", [])) != expected_presented):
             raise ValueError("managed_view_rejected")
-        set_id = (view.get("delivery_set") or {}).get("delivery_set_id")
+        delivery_set = view.get("delivery_set") or {}
+        set_id = delivery_set.get("delivery_set_id")
         if not isinstance(set_id, str) or not set_id:
             raise ValueError("delivery_set_required")
+        if (delivery_set.get("archive_revision") != revision
+                or sorted(delivery_set.get("expected_document_types", [])) != sorted(expected_types)
+                or sorted(delivery_set.get("completed_document_types", [])) != sorted(expected_types)
+                or delivery_set.get("missing_document_types") != []):
+            raise ValueError("managed_delivery_set_membership_mismatch")
         presented = {Path(item["path"]).resolve(): item for item in view["presentation_files"]}
         files, blocks = [], {}
         page_break_count = 0
@@ -109,6 +117,7 @@ def capture_delivery_snapshot(workspace: Path, *, document_types=None) -> dict:
         if final_view.get("stopped") or final_view.get("current_archive_revision") != revision or final_view.get("presentation_files") != view["presentation_files"] or final_view.get("delivery_set") != view.get("delivery_set") or sha256(archive_path.read_bytes()).hexdigest() != archive_digest:
             raise ValueError("snapshot_changed_during_capture")
         return {"verified": True, "case_id": case_id, "archive_revision": revision,
+                "archive_sha256": archive_digest,
                 "delivery_set_id": set_id, "delivery_state": view["delivery_state"],
                 **archive_sections,
                 "page_break_count": page_break_count,

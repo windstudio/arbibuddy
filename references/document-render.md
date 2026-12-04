@@ -150,6 +150,8 @@ view 成功时可保留原候选，内部回执另列 `current_archive_revision`
 | `confirmation_refs` | 可选的档案确认记录标识数组；被迫解除通知书 `external_final` 必须提供当前完整确认，其余文书若提供也必须仍存在 |
 | `authority_refs` | 可选的档案现行依据核验记录标识数组；被迫解除通知书 `external_final` 必须提供当前适用核验，其余文书若提供也必须仍存在 |
 | `additional_checklist_items` | 可选的普通语言提交前核验事项数组，只进入独立清单 |
+| `brief_party_alias` | 案情简报专用的可选字符串。用户明确要求隐名时填写指定称谓，保留档案原姓名的 `party` 绑定和原修订版本。用法见[简报来源绑定](model-led/lawyer-case-brief.md#来源绑定) |
+| `brief_edit` | 案情简报外发定稿的单项更正对象，含 `source_sha256`、`old_text`、`new_text` 三个字符串。先用 `edit-context` 取得原稿摘要，再提交完整正文和绑定。工具只允许指定值的字面替换。用法见[简报修改](model-led/lawyer-case-brief.md#修改) |
 
 `locked_bindings` 中每个 `(kind, archive_record_ref, rendered_value)` 组合只能出现一次。同一事实记录可以支持多个不同的锁定值（例如一条就业事实中分别记录入职日和离职日）；这些值分别绑定到同一 `archive_record_ref`。同一值在正文多处出现时，只保留一个绑定对象，并在其 `occurrences` 数组中列出每个位置。调用前按三元组检查唯一性，可避免可恢复的 `binding_mismatch`。证据引用只绑定档案记录，不证明模型已查看材料原件或内容。
 

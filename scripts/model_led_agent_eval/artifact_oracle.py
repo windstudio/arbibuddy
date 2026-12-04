@@ -137,8 +137,8 @@ CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types
 PACKAGE_RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
-def inspect_public_artifacts(workspace: str | Path) -> dict[str, Any]:
-    """Return only public file observations under managed case output roots."""
+def inspect_public_artifacts(workspace: str | Path, *, document_types: set[str] | None = None) -> dict[str, Any]:
+    """Inspect managed output, optionally limiting validation to selected document directories."""
 
     root = Path(workspace).resolve()
     cases_root = root / ".arbibuddy" / "cases"
@@ -202,6 +202,8 @@ def inspect_public_artifacts(workspace: str | Path) -> dict[str, Any]:
             continue
         retained_backups: set[Path] = set()
         for output_dir in output_dirs:
+            if document_types is not None and output_dir.name not in document_types:
+                continue
             if output_dir.is_symlink() or not output_dir.is_dir():
                 invalid_delivery_count += 1
                 continue
@@ -244,6 +246,9 @@ def inspect_public_artifacts(workspace: str | Path) -> dict[str, Any]:
             ):
                 invalid_delivery_count += 1
 
+        if document_types is not None:
+            # _read_delivery already checks every file in each selected directory.
+            continue
         try:
             docx_paths = _managed_docx_paths(output_root, excluded_directories=retained_backups)
         except PermissionError:

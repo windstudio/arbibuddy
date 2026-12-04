@@ -1,8 +1,15 @@
 """Declarative brief contract and layout; the model owns all case narrative."""
 
+from copy import deepcopy
 from decimal import Decimal
+from hashlib import sha256
 from itertools import groupby
+import json
 import re
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
+
+from scripts.platform_paths import assert_no_path_links
 
 DOCUMENT_TYPE = "lawyer_case_brief"
 TEMPLATE_ID = "lawyer-case-brief"
@@ -11,6 +18,11 @@ SUBTITLE = "供律师咨询参考"
 LEGACY_TITLE = "律师阅案简报"
 METADATA = "案情信息"
 CUTOFF = "案情信息截至"
+PARTY = "当事人"
+PARTY_SOURCE_FIELDS = (PARTY, "姓名", "当事人姓名", "劳动者", "劳动者姓名", "申请人", "申请人姓名")
+PARTY_ALIAS_FIELD = "brief_party_alias"
+EDIT_FIELD = "brief_edit"
+EDIT_FIELDS = ("source_sha256", "old_text", "new_text")
 OVERVIEW = "案件概要"
 NOTE = "编制说明"
 _COMMON = (OVERVIEW, "基本案情", "主要争议事项", "争议处理进展")
@@ -28,6 +40,13 @@ _COMPACT = (*_COMMON, "证据及待明确事项", _MATERIALS, _GAPS,
 _NUMERALS = "一二三四五六七八九"
 _SUBHEADING = re.compile(r"### +(.+)")
 _TABLE_RULE = re.compile(r":?-{3,}:?")
+_NEGATIVE_SIGNS = "-−﹣－负負"
+CURRENCY_SIGN = r"[+＋\-−﹣－负負]"
+_CURRENCY_NUMBER = r"[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?"
+_SIGNED_AMOUNT = rf"(?<![0-9.])(?<![0-9],)(?:(?P<sign>{CURRENCY_SIGN})[^\S\r\n]*)?(?P<amount>{_CURRENCY_NUMBER})[^\S\r\n]*"
+CURRENCY_AMOUNT = re.compile(rf"{_SIGNED_AMOUNT}(?:元|圆)")
+_SCALED_SOURCE_AMOUNT = re.compile(rf"{_SIGNED_AMOUNT}(?P<unit>万|亿)[^\S\r\n]*元")
+_CALCULATED_AMOUNT = re.compile(rf"确定性计算结果\s*[：:]\s*{_SIGNED_AMOUNT}(?:元|圆|人民币)")
 
 CONTRACT = {
     "title": TITLE,
@@ -39,9 +58,9 @@ CONTRACT = {
     "format": "section.heading 写未编号的一级标题。案情信息首区块写当事人、案件类型、案情信息截至，编制说明末区块不编号。full_text 用独立的 ### 标记未编号二级标题，下一行写正文。可用普通段落、1. 编号分项或带表头及分隔行的 2—4 列 Markdown 表格。工具连续编号、自然分页。按案情省略无有效内容的章节，合并章节必须保留对应二级标题。",
     "drafting": "当前案件绑定且咨询目的可辨即可起草。多项独立议题伴跨期事件或已知程序安排用完整结构，列关键事件时间线及分项二级标题。单一争议或日期稀疏时用精简结构，以正文简述先后。概要照录开庭日期及来源，已过仍保留。基本案情写主体与劳动条件，估算写争议事项，正式请求与结果写程序进展，当前诉求另列。其余章节简短引用。工资只知月份时在待明确事项写明所属年份不详。法律判断写成咨询问题。见 references/model-led/lawyer-case-brief.md。",
     "sources": "只绑定有来源的信息覆盖日。新增记录用「案情信息截至：日期」并保留来源；无此来源写「案情信息截至：不详」。全文只描述当事人提及或实际收到的材料状态。未发给本次整理者写「本次未收到、未阅」。抄录的裁决或开庭安排就近标作当事人抄录，编制说明保留未独立核验状态。内部绑定留在请求。",
-    "privacy": "首区块默认使用档案中的当事人姓名或已确认称谓，正文以角色指代，保留公司全称。省略证件号、住址、卡号和私人手机号。",
-    "editing": "以 edit-context 返回的正文逐处精确替换用户指定的值，包括页首、正文及表格。其余文字照原稿，提交完整绑定。隐名沿用原档案 revision。事实更正的 replace 正文只写有效新值及核实来源，原值记在 reason，再按新 revision 交付。",
-    "amounts": "逐笔保留事项、期间、含义及出处；当事人估计、材料记载和已提出请求用 fact_amount 绑定原 F/E/CL 记录，成功计算用 amount/CAL；不重复合计，不补猜事实。",
+    "privacy": "首区块的当事人须以 party 绑定 F-* 中的完整姓名。用户明确授权隐名时，仅在请求中提交 brief_party_alias 为指定称谓，保留原姓名的 party 绑定和档案修订版本，Word 全文只使用指定称谓。正文以角色指代，保留公司全称。省略证件号、住址、卡号和私人手机号。",
+    "editing": "单项更正或隐名时先读 edit-context，再提交 brief_edit：source_sha256 取原稿的 source.sha256，old_text/new_text 填 Word 中逐处替换的原值/新值。工具在发布前逐区块核对差异。锁定绑定仍须完整提交。隐名沿用原档案 revision；事实更正的核实来源留在档案，Word 的其他句子、表格和编制说明照原稿。",
+    "amounts": "逐笔保留事项、期间、含义、正负号及出处；当事人估计、材料记载和已提出请求用 fact_amount 绑定原 F/E/CL 记录，成功计算用 amount/CAL。正文及 occurrences 保留符号并以元书写。",
     "external_final": "一次交付可审阅、编辑并自行转交的 Word；不要求摘要确认、高风险动作确认、落款或另行定稿。未决问题可留正文，事实来源与完整日期/金额仍需绑定。",
     "presentation": "只展示 Word 简报，内部核验清单保留受管校验但不作为用户附件。",
 }
@@ -88,15 +107,85 @@ def structure_errors(sections):
             yield path, f"合并章节须依次保留{'、'.join(_COMBINED[heading])}二级标题"
 
 
+def party_identity(value):
+    match = re.fullmatch(r"当事人\s*[：:]\s*(.+)", value.strip())
+    return match[1].strip() if match else None
+
+
+def party_binding_error(request, records, source_matches):
+    if not request["sections"] or request["sections"][0]["heading"] != METADATA:
+        return None  # Structure validation reports a missing first metadata section.
+    names = [name for line in _lines(request["sections"][0]["full_text"]) if (name := party_identity(line))]
+    bindings = [(name, binding["archive_record_ref"]) for binding in request["locked_bindings"]
+                if binding["kind"] == "party" and (name := party_identity(binding["rendered_value"]))]
+    alias = request.get(PARTY_ALIAS_FIELD)
+    if (request["mode"] == "candidate" and not alias and not bindings
+            and len(names) == 1 and any(item["text"] == names[0] for item in request["placeholders"])):
+        return None
+    if len(names) != 1 or len(bindings) != 1:
+        return "案情信息须有唯一的当事人栏及与该角色对应的 party 绑定"
+    original, ref = bindings[0]
+    if not ref.startswith("F-") or not source_matches(records.get(ref, ""), f"{PARTY}：{original}",
+                                                       source_labels=PARTY_SOURCE_FIELDS):
+        return "当事人绑定须引用 F-* 中的完整姓名或当事人身份字段"
+    if names[0] != (alias or original):
+        return "案情信息的当事人须与档案绑定姓名或用户指定的隐名称谓一致"
+    if alias and any(original in section["full_text"] for section in request["sections"]):
+        return "隐名简报的可见正文仍含档案中的原姓名"
+    return None
+
+
+def amount_value(match):
+    value = Decimal(match["amount"].replace(",", ""))
+    return value.copy_negate() if match["sign"] and match["sign"] in _NEGATIVE_SIGNS else value
+
+
 def scaled_source_amount_matches(body, expected):
-    """Recognise an existing reported yuan value, without calculating a claim."""
-    pattern = r"(?<![0-9.])([+\-−﹣－＋负負]?)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(万|亿)\s*元"
-    return any(
-        Decimal(number.replace(",", ""))
-        * (-1 if sign in {"-", "−", "﹣", "－", "负", "負"} else 1)
-        * (Decimal(10000) if unit == "万" else Decimal(100000000)) == expected
-        for sign, number, unit in re.findall(pattern, body)
-    )
+    """Compare an existing reported value in 万元 or 亿元 to its yuan equivalent."""
+    return any(amount_value(match) * (10000 if match["unit"] == "万" else 100000000) == expected
+               for match in _SCALED_SOURCE_AMOUNT.finditer(body))
+
+
+def calculated_source_amount_matches(body, expected):
+    results = list(_CALCULATED_AMOUNT.finditer(body))
+    return len(results) == 1 and amount_value(results[0]) == expected
+
+
+def _replace_audited_text(blocks, old, new):
+    for block in blocks:
+        if block["kind"] == "paragraph":
+            block["text"] = block["text"].replace(old, new)
+        else:
+            for row in block["rows"]:
+                for cell in row:
+                    _replace_audited_text(cell, old, new)
+
+
+def edit_scope_matches(output_dir, staged_document, manifest_name, request, *, contract_version, operation):
+    """Compare the staged body to one literal replacement in the prior managed Word."""
+    from .view import _read_edit_blocks
+
+    edit = request[EDIT_FIELD]
+    previous_path = output_dir / staged_document.name
+    manifest_path = output_dir / manifest_name
+    try:
+        assert_no_path_links(previous_path)
+        assert_no_path_links(manifest_path)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        identity = {key: request[key] for key in ("case_id", "document_type", "mode", "title", "template_version")}
+        identity.update(contract_version=contract_version, operation=operation)
+        if (manifest["document"] != {"filename": previous_path.name, "sha256": edit["source_sha256"]}
+                or any(manifest.get(key) != value for key, value in identity.items())):
+            raise ValueError("原稿与当前案情简报或指定摘要不一致")
+        original = _read_edit_blocks(previous_path, edit["source_sha256"])
+    except (OSError, ValueError, TypeError, KeyError, ParseError, BadZipFile) as error:
+        raise ValueError("指定的可信原稿不可用，须核对原稿回执与摘要") from error
+    expected = deepcopy(original)
+    _replace_audited_text(expected, edit["old_text"], edit["new_text"])
+    if expected == original:
+        return False
+    staged_digest = sha256(staged_document.read_bytes()).hexdigest()
+    return _read_edit_blocks(staged_document, staged_digest) == expected
 
 
 def configure_layout(document, builder):
