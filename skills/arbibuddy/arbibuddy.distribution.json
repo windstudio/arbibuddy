@@ -4,10 +4,10 @@
   "marker_type": "repository-distribution",
   "runtime_identity": {
     "schema_version": 2,
-    "source_commit": "1bd2c377b9fe24f7320d80c94ef46d85b0271af1",
-    "skill_version": "v1.2.13",
+    "source_commit": "d023376dc1ca7ab8b4fb5676537e7426cb2dd267",
+    "skill_version": "v1.2.14",
     "core_contract_version": 7,
-    "version_sha256": "290661ae02c6acfc816a488d3b748cca7726c6b4205d3f3c3362418236d3be81",
+    "version_sha256": "b651691682f882af50ad76770442594784abccebcc3a07704fad27a848822e44",
     "installation_manifest": {
       "file_count": 87,
       "files": [
@@ -99,41 +99,41 @@
         "scripts/runtime_temp.py",
         "scripts/version.py"
       ],
-      "sha256": "09033e30ed35d3dc6585be1f45bef2445769f0800c6359585c3e7c64a169c01b"
+      "sha256": "debf27971fa15bc470c0e2cf612f608bf0fc6db3a1f93fa70c026258a0f254e8"
     },
-    "installation_manifest_sha256": "09033e30ed35d3dc6585be1f45bef2445769f0800c6359585c3e7c64a169c01b",
-    "artifact_manifest_sha256": "b45a5b2fbb17ff531816668d1a84ee9b3bdce5f2dcd42a7500d047d68f7bd188",
-    "core_manifest_sha256": "bcbf1d78415ea4135c1594e7551ef7e0a0822f23b29643902a346a002e05d7bb",
+    "installation_manifest_sha256": "debf27971fa15bc470c0e2cf612f608bf0fc6db3a1f93fa70c026258a0f254e8",
+    "artifact_manifest_sha256": "9ce98f6219f97d9f80c364df24acddbd5501ccfc48d6740b1671f2d167c2e46e",
+    "core_manifest_sha256": "54f53374f33a1f913e24095f29070d4729c23235a9da8d5c984ea93d03773cfc",
     "resource_sha256": {
       "SKILL.md": "998cea42b36f3d106cb037cd19abe0412187d127b459af3f79a209ed19c591fd",
-      "VERSION.txt": "290661ae02c6acfc816a488d3b748cca7726c6b4205d3f3c3362418236d3be81",
+      "VERSION.txt": "b651691682f882af50ad76770442594784abccebcc3a07704fad27a848822e44",
       "scripts/runtime_resources.py": "6edab019082614733186a74214953bea5aaf371493f922752814937249bf283c",
       "scripts/case_archive/service.py": "5aaa1e25ef1a49391aff15a72d621aa3f9bcc485b4819e56774da17582a341f5",
       "scripts/amount_calculator/public.py": "ffd28d43f22260970b7157345a47735f7b992678dc585bbe34889d869d918820",
-      "scripts/documents/public.py": "eb4dc8ca9b21a44c97ae41b0a4e36c7fb2752ead53fa08c30e8dacb0d74ae86c",
-      "scripts/documents/receipts.py": "04884c5984ff8a2452d7e2db195f02eaf4b8a3d665ff22467e60d946cb23fe5a",
+      "scripts/documents/public.py": "759301de0bec1b16d0b5a2fa709a8958f38bc8a127a846c6fcc1289986ebe3a5",
+      "scripts/documents/receipts.py": "1dd8e28f330899e90e8166fdf97ac1f06e173e8c1a8d218ad3995779f6d39b77",
       "scripts/documents/delivery.py": "b96d85a31d004f1fb25181f88daad09ac85b185a2d095225135cdb26c30c8ab2",
       "scripts/runtime_identity.py": "147a5fd6510b2b1c2a5e79d36bb697df3e165215d5e3c50066ababe4ed36ef3a",
       "scripts/runtime_manifest.py": "274c82ec491583a08e110a76f0abfec03e0e8b8df40455a185e831ab07dd607d",
       "scripts/documents/runtime_cli.py": "636bb2389d807ca101e51e7f84c1274ce68eda9d3b361844839e8f7fcf335b2a",
-      "scripts/documents/view.py": "777ce0cf60994f13f97d6aef338d210b1fb2986a1344dba67b77a980e89d2a81",
+      "scripts/documents/view.py": "3b99e8b7358438c627023b23ef399f7a4059c97ab33d1fda828a86e3cf6a1680",
       "scripts/runtime_context.py": "6eb100fe60841a578e6bc5bd1931cac3b451e71e7541b3cb096b04cd72a0eb5f"
     },
     "critical_resource_sha256": {
       "SKILL.md": "998cea42b36f3d106cb037cd19abe0412187d127b459af3f79a209ed19c591fd",
-      "VERSION.txt": "290661ae02c6acfc816a488d3b748cca7726c6b4205d3f3c3362418236d3be81",
+      "VERSION.txt": "b651691682f882af50ad76770442594784abccebcc3a07704fad27a848822e44",
       "scripts/runtime_resources.py": "6edab019082614733186a74214953bea5aaf371493f922752814937249bf283c",
       "scripts/case_archive/service.py": "5aaa1e25ef1a49391aff15a72d621aa3f9bcc485b4819e56774da17582a341f5",
       "scripts/amount_calculator/public.py": "ffd28d43f22260970b7157345a47735f7b992678dc585bbe34889d869d918820",
-      "scripts/documents/public.py": "eb4dc8ca9b21a44c97ae41b0a4e36c7fb2752ead53fa08c30e8dacb0d74ae86c",
-      "scripts/documents/receipts.py": "04884c5984ff8a2452d7e2db195f02eaf4b8a3d665ff22467e60d946cb23fe5a",
+      "scripts/documents/public.py": "759301de0bec1b16d0b5a2fa709a8958f38bc8a127a846c6fcc1289986ebe3a5",
+      "scripts/documents/receipts.py": "1dd8e28f330899e90e8166fdf97ac1f06e173e8c1a8d218ad3995779f6d39b77",
       "scripts/documents/delivery.py": "b96d85a31d004f1fb25181f88daad09ac85b185a2d095225135cdb26c30c8ab2",
       "scripts/runtime_identity.py": "147a5fd6510b2b1c2a5e79d36bb697df3e165215d5e3c50066ababe4ed36ef3a",
       "scripts/runtime_manifest.py": "274c82ec491583a08e110a76f0abfec03e0e8b8df40455a185e831ab07dd607d",
       "scripts/documents/runtime_cli.py": "636bb2389d807ca101e51e7f84c1274ce68eda9d3b361844839e8f7fcf335b2a",
-      "scripts/documents/view.py": "777ce0cf60994f13f97d6aef338d210b1fb2986a1344dba67b77a980e89d2a81",
+      "scripts/documents/view.py": "3b99e8b7358438c627023b23ef399f7a4059c97ab33d1fda828a86e3cf6a1680",
       "scripts/runtime_context.py": "6eb100fe60841a578e6bc5bd1931cac3b451e71e7541b3cb096b04cd72a0eb5f"
     }
   },
-  "runtime_identity_sha256": "22a4e2318e2b3edefc29c92d480e8ae6558237ec0d6ebe82b94a07452030a776"
+  "runtime_identity_sha256": "8a86215837893741d6a63cb4d0e6bb51b0bc7a2acb5b1079c420de1764144b59"
 }

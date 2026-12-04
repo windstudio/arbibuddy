@@ -2,6 +2,6 @@
 
 本分支是自动生成的 Skill 安装视图。完整开发源码、测试和维护说明在 [codex/source 分支](https://github.com/windstudio/arbibuddy/tree/codex/source)。
 
-本次来源提交：[1bd2c377b9fe24f7320d80c94ef46d85b0271af1](https://github.com/windstudio/arbibuddy/tree/1bd2c377b9fe24f7320d80c94ef46d85b0271af1)。
+本次来源提交：[d023376dc1ca7ab8b4fb5676537e7426cb2dd267](https://github.com/windstudio/arbibuddy/tree/d023376dc1ca7ab8b4fb5676537e7426cb2dd267)。
 
 生成入口为源码分支的 `scripts.release.skills_distribution`；维护流程见该分支的 `docs/agents/skills-distribution.md`。

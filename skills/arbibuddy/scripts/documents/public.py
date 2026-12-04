@@ -312,6 +312,8 @@ _TOP_LEVEL_FIELDS = (
     "authority_refs",
     "additional_checklist_items",
     "delivery_set_id",
+    brief.PARTY_ALIAS_FIELD,
+    brief.EDIT_FIELD,
 )
 _REQUIRED_TOP_LEVEL_FIELDS = tuple(field for field in _TOP_LEVEL_FIELDS[:8] if field != "title")
 _IDENTITY_NAME_FIELDS = ("姓名", "单位名称", "用人单位名称")
@@ -374,8 +376,8 @@ _CURRENCY_FRACTION = (
     rf"(?:\s*(?:整|正|[{_CURRENCY_NUMERALS}]+\s*角(?:\s*[{_CURRENCY_NUMERALS}]+\s*分)?|[{_CURRENCY_NUMERALS}]+\s*分))?"
 )
 _CURRENCY_EXPRESSION_PATTERN = re.compile(
-    rf"(?:人民[币幣]|RMB|CNY|[￥¥])\s*[+\-−﹣－＋负負]?\s*{_CURRENCY_NUMBER}\s*(?:{_CURRENCY_UNITS})?{_CURRENCY_FRACTION}"
-    rf"|[+\-−﹣－＋负負]?\s*{_CURRENCY_NUMBER}\s*{_CURRENCY_UNITS}{_CURRENCY_FRACTION}",
+    rf"(?:人民[币幣]|RMB|CNY|[￥¥])\s*{brief.CURRENCY_SIGN}?\s*{_CURRENCY_NUMBER}\s*(?:{_CURRENCY_UNITS})?{_CURRENCY_FRACTION}"
+    rf"|{brief.CURRENCY_SIGN}?\s*{_CURRENCY_NUMBER}\s*{_CURRENCY_UNITS}{_CURRENCY_FRACTION}",
     re.IGNORECASE,
 )
 _CONFIRMATION_FIELD_LABELS = {
@@ -884,6 +886,27 @@ def _validate_request(request: Any) -> tuple[dict[str, Any] | None, list[dict[st
                 text = _multiline_text(item, f"additional_checklist_items[{index}]", errors)
                 if text is not None:
                     checklist_items.append(text.strip())
+    party_alias = None
+    if brief.PARTY_ALIAS_FIELD in request:
+        if document_type != brief.DOCUMENT_TYPE:
+            errors.append(_error("unknown_field", brief.PARTY_ALIAS_FIELD, "隐名称谓仅适用于案情简报",
+                                 brief.DOCUMENT_TYPE, document_type))
+        party_alias = _single_line(request[brief.PARTY_ALIAS_FIELD], brief.PARTY_ALIAS_FIELD, errors)
+    brief_edit = None
+    if brief.EDIT_FIELD in request:
+        path = brief.EDIT_FIELD
+        if document_type != brief.DOCUMENT_TYPE or mode != "external_final":
+            errors.append(_error("unknown_field", path, "定向比较仅适用于案情简报的外发定稿", brief.DOCUMENT_TYPE, document_type))
+        edit = _object(request[path], path, errors)
+        if edit is not None:
+            _exact_keys(edit, brief.EDIT_FIELDS, path, errors)
+            brief_edit = {key: _single_line(edit.get(key), f"{path}.{key}", errors) for key in brief.EDIT_FIELDS}
+            digest = brief_edit["source_sha256"]
+            if digest and re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                errors.append(_error("invalid_text", f"{path}.source_sha256", "原稿摘要须来自 edit-context",
+                                     "64 lowercase hexadecimal characters", None))
+            if brief_edit["old_text"] and brief_edit["old_text"] == brief_edit["new_text"]:
+                errors.append(_error("binding_mismatch", path, "新旧值必须不同", "distinct old_text and new_text", None))
 
     normalized = {
         "case_id": case_id or "",
@@ -898,6 +921,8 @@ def _validate_request(request: Any) -> tuple[dict[str, Any] | None, list[dict[st
         "confirmation_refs": confirmation_refs,
         "authority_refs": authority_refs,
         "additional_checklist_items": checklist_items,
+        brief.PARTY_ALIAS_FIELD: party_alias,
+        brief.EDIT_FIELD: brief_edit,
         "delivery_set_id": (
             _single_line(request.get("delivery_set_id"), "delivery_set_id", errors)
             if request.get("delivery_set_id") is not None
@@ -999,31 +1024,29 @@ def _value_candidates(value: str, label: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(item for item in candidates if item))
 
 
-def _identity_source_matches(body: str, rendered_value: str) -> bool:
+def _identity_source_matches(body: str, rendered_value: str, *, source_labels: Sequence[str] | None = None) -> bool:
     """Require the complete identity as a Markdown field value, never a substring."""
     identity = re.split(r"[：:]", rendered_value, maxsplit=1)[-1].strip()
     if not identity:
         return False
     normalized = body.replace("**", "")
     field_label = r"[^\r\n：:；;，,]{1,40}[：:]"
-    fields = re.finditer(
-        rf"(?:^|[\r\n；;，,])\s*(?:[-*+]\s+|\d+[.)]\s+)?{field_label}\s*",
-        normalized,
-    )
-    for field in fields:
-        remainder = normalized[field.end():]
-        if not remainder.startswith(identity):
-            continue
-        tail = remainder[len(identity):]
-        # Consume the complete literal name before checking separators, so
-        # punctuation inside a company name cannot turn its prefix into a name.
-        if re.match(rf"^\s*(?:。\s*)?(?:$|[\r\n]|[；;，,]\s*{field_label})", tail):
-            return True
-    # Extend only explicit fields: a Chinese full stop may separate fields,
-    # but never strip qualifications, truncate a name, or infer another role.
-    role = re.split(r"[：:]", rendered_value, maxsplit=1)[0].strip()
-    source_labels = {role, *_IDENTITY_NAME_FIELDS}
-    source_labels.update({"劳动者": ("通知人",), "用人单位": ("收件人", "致")}.get(role, ()))
+    if source_labels is None:
+        fields = re.finditer(
+            rf"(?:^|[\r\n；;，,])\s*(?:[-*+]\s+|\d+[.)]\s+)?{field_label}\s*",
+            normalized,
+        )
+        for field in fields:
+            remainder = normalized[field.end():]
+            if not remainder.startswith(identity):
+                continue
+            tail = remainder[len(identity):]
+            # Consume the complete name before testing field separators.
+            if re.match(rf"^\s*(?:。\s*)?(?:$|[\r\n]|[；;，,]\s*{field_label})", tail):
+                return True
+        role = re.split(r"[：:]", rendered_value, maxsplit=1)[0].strip()
+        aliases = {"劳动者": ("通知人",), "用人单位": ("收件人", "致")}.get(role, ())
+        source_labels = (role, *_IDENTITY_NAME_FIELDS, *aliases)
     labels = "|".join(re.escape(label) for label in sorted(source_labels, key=len, reverse=True))
     following = "|".join(re.escape(label) for label in _IDENTITY_FOLLOWING_FIELDS)
     explicit_fields = re.finditer(
@@ -1041,32 +1064,37 @@ def _identity_source_matches(body: str, rendered_value: str) -> bool:
     return False
 
 
-def _binding_value_matches(body: str, binding: Mapping[str, Any], *, brief_amount: bool = False) -> bool:
+def _amount_value(match: re.Match[str]) -> Decimal:
+    return Decimal(match["amount"].replace(",", ""))
+
+
+def _binding_value_matches(body: str, binding: Mapping[str, Any], *, is_brief: bool = False) -> bool:
     if binding["kind"] in {"party", "signature"}:
-        return _identity_source_matches(body, binding["rendered_value"])
-    if binding["kind"] == "fact_amount":
-        expected = list(_CURRENCY_AMOUNT_PATTERN.finditer(binding["rendered_value"]))
-        if len(expected) != 1:
+        value = binding["rendered_value"]
+        source_labels = None
+        if is_brief and binding["kind"] == "party" and brief.party_identity(value):
+            source_labels = brief.PARTY_SOURCE_FIELDS
+        return _identity_source_matches(body, value, source_labels=source_labels)
+    if binding["kind"] in {"amount", "fact_amount"}:
+        pattern = brief.CURRENCY_AMOUNT if is_brief else _CURRENCY_AMOUNT_PATTERN
+        key = brief.amount_value if is_brief else _amount_value
+        matches = list(pattern.finditer(binding["rendered_value"]))
+        if len(matches) != 1:
             return False
-        matched = any(
-            Decimal(match.group("amount").replace(",", ""))
-            == Decimal(expected[0].group("amount").replace(",", ""))
-            for match in _CURRENCY_AMOUNT_PATTERN.finditer(body)
-        )
-        return matched or (brief_amount and brief.scaled_source_amount_matches(
-            body, Decimal(expected[0].group("amount").replace(",", ""))))
-    if binding["kind"] == "amount":
-        expected = list(_CURRENCY_AMOUNT_PATTERN.finditer(binding["rendered_value"]))
-        if len(expected) != 1:
-            return False
+        expected = key(matches[0])
+        if binding["kind"] == "fact_amount":
+            return any(key(match) == expected for match in pattern.finditer(body)) or (
+                is_brief and brief.scaled_source_amount_matches(body, expected))
         # A CAL may also contain basis, duration and intermediate values. Only
         # the explicitly labelled final result is a document amount source.
+        if is_brief:
+            return brief.calculated_source_amount_matches(body, expected)
         results = re.findall(
             r"确定性计算结果\s*[:：]\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(?:元|圆|人民币)", body
         )
         if len(results) != 1:
             return False
-        return Decimal(results[0].replace(",", "")) == Decimal(expected[0].group("amount").replace(",", ""))
+        return Decimal(results[0].replace(",", "")) == expected
     if binding["kind"] == "date":
         expected = list(_DATE_VALUE_PATTERN.finditer(binding["rendered_value"]))
         if len(expected) != 1 or not _valid_date_key(_date_key(expected[0])):
@@ -1659,6 +1687,26 @@ def _valid_date_key(value: tuple[int, int, int]) -> bool:
     return True
 
 
+def _brief_edit_date_source_errors(request: Mapping[str, Any], records: Mapping[str, str]):
+    edit = request.get(brief.EDIT_FIELD) or {}
+    old = _DATE_VALUE_PATTERN.fullmatch(edit.get("old_text") or "")
+    new = _DATE_VALUE_PATTERN.fullmatch(edit.get("new_text") or "")
+    if old is None or new is None or _date_key(old) == _date_key(new):
+        return
+    for index, binding in enumerate(request["locked_bindings"]):
+        if binding["kind"] != "date":
+            continue
+        rendered = _DATE_VALUE_PATTERN.search(binding["rendered_value"])
+        if rendered is None or _date_key(rendered) != _date_key(new):
+            continue
+        ref = binding["archive_record_ref"]
+        if any(_date_key(match) == _date_key(old) for match in _DATE_VALUE_PATTERN.finditer(records.get(ref, ""))):
+            yield _error("binding_mismatch", f"locked_bindings[{index}].archive_record_ref",
+                         "更正后的日期来源正文仍保留旧日期；将旧值和更正经过移入 replace 的 reason，再用新修订版本交付",
+                         "effective corrected date in the referenced record", ref,
+                         reason="brief_edit_obsolete_date_in_source", repair_scope="review_source")
+
+
 def _normalized_signature_text(value: str) -> str:
     normalized = re.sub(r"\s+", "", value).replace(":", "：")
     if normalized.count("：") != 1:
@@ -1691,6 +1739,9 @@ def _brief_cutoff_source_matches(body: str, expected: tuple[int, int, int]) -> b
 def _section_binding_errors(request: Mapping[str, Any], records: Mapping[str, str]) -> list[dict[str, Any]]:
     """Bind every amount, date and closing-signature occurrence to its source."""
     errors: list[dict[str, Any]] = []
+    is_brief = request["document_type"] == brief.DOCUMENT_TYPE
+    amount_pattern = brief.CURRENCY_AMOUNT if is_brief else _CURRENCY_AMOUNT_PATTERN
+    amount_key = brief.amount_value if is_brief else _amount_value
     sections = {section["section_id"]: section for section in request["sections"]}
     covered_amounts: dict[str, set[tuple[int, int]]] = {
         key: set() for key in sections
@@ -1757,12 +1808,12 @@ def _section_binding_errors(request: Mapping[str, Any], records: Mapping[str, st
         if kind not in {"amount", "fact_amount", "date"}:
             continue
         is_amount = kind in {"amount", "fact_amount"}
-        pattern = _CURRENCY_AMOUNT_PATTERN if is_amount else _DATE_VALUE_PATTERN
+        pattern = amount_pattern if is_amount else _DATE_VALUE_PATTERN
         expected_matches = list(pattern.finditer(binding["rendered_value"]))
         if len(expected_matches) != 1:
             errors.append(_error("binding_mismatch", f"locked_bindings[{index}].rendered_value", "锁定值必须包含一个完整金额或日期", "one explicit numeric value", binding["rendered_value"]))
             continue
-        key = (lambda match: Decimal(match.group("amount").replace(",", ""))) if is_amount else _date_key
+        key = amount_key if is_amount else _date_key
         expected = key(expected_matches[0])
         if kind == "date" and not _valid_date_key(expected):
             errors.append(_error("binding_mismatch", f"locked_bindings[{index}].rendered_value", "锁定日期不是有效日历日期", "valid calendar date", binding["rendered_value"]))
@@ -1773,7 +1824,7 @@ def _section_binding_errors(request: Mapping[str, Any], records: Mapping[str, st
             text = target["text"]
             if kind == "fact_amount" and (
                 section is None
-                or (request["document_type"] != brief.DOCUMENT_TYPE
+                or (not is_brief
                     and section["heading"] not in _FACT_AMOUNT_HEADINGS.get(request["document_type"], frozenset()))
             ):
                 errors.append(_error("binding_mismatch", path,
@@ -1819,7 +1870,7 @@ def _section_binding_errors(request: Mapping[str, Any], records: Mapping[str, st
             else:
                 qualified_span = (target["section_id"], *span)
                 covered_dates.add(qualified_span)
-                if request["document_type"] == brief.DOCUMENT_TYPE and section["heading"] == brief.METADATA:
+                if is_brief and section["heading"] == brief.METADATA:
                     date_line_prefix = section["full_text"][:span[0]].rsplit("\n", 1)[-1].lstrip()
                     if (date_line_prefix.startswith(f"{brief.CUTOFF}：")
                             and not _DATE_VALUE_PATTERN.search(date_line_prefix)):
@@ -1835,12 +1886,12 @@ def _section_binding_errors(request: Mapping[str, Any], records: Mapping[str, st
                     bound_closing_dates.add(qualified_span)
     for index, section in enumerate(request["sections"]):
         for match in _CURRENCY_EXPRESSION_PATTERN.finditer(section["full_text"]):
-            if _CURRENCY_AMOUNT_PATTERN.fullmatch(match.group(0).strip()) is not None:
+            if amount_pattern.fullmatch(match.group(0).strip()) is not None:
                 continue
             errors.append(_error("binding_mismatch", f"sections[{index}].full_text",
                                  "货币表达必须使用完整阿拉伯数字加元，并逐处绑定；请先规范万元/前缀/中文金额",
                                  "N元 with explicit amount occurrence", match.group(0)))
-        for match in _CURRENCY_AMOUNT_PATTERN.finditer(section["full_text"]):
+        for match in amount_pattern.finditer(section["full_text"]):
             if match.span() not in covered_amounts[section["section_id"]]:
                 errors.append(_error("binding_mismatch", f"sections[{index}].full_text", "正文金额缺少通过校验的定位；先核对请求中的金额绑定与 occurrences，来源确实缺失时再补档案", "explicit amount occurrence", match.group(0)))
 
@@ -1908,6 +1959,10 @@ def _section_labelled_binding_errors(
         if binding["kind"] not in {"party", "signature"}:
             continue
         rendered_value = binding["rendered_value"]
+        if (request.get(brief.PARTY_ALIAS_FIELD) and binding["kind"] == "party"
+                and brief.party_identity(rendered_value)):
+            # The brief validates this archived identity against the authorized alias.
+            continue
         delimiter = "：" if "：" in rendered_value else ":" if ":" in rendered_value else ""
         if not delimiter:
             if request["mode"] == "external_final":
@@ -2025,6 +2080,7 @@ def _binding_errors(
 ) -> list[dict[str, Any]]:
     errors: list[dict[str, Any]] = []
     bindings = request["locked_bindings"]
+    is_brief = request["document_type"] == brief.DOCUMENT_TYPE
     archive_region = _archive_region(archive_markdown)
     for index, binding in enumerate(bindings):
         path = f"locked_bindings[{index}]"
@@ -2041,7 +2097,7 @@ def _binding_errors(
                 )
             )
             continue
-        if request["document_type"] != brief.DOCUMENT_TYPE and any(pattern.search(body) for pattern in _CONFLICT_PATTERNS):
+        if not is_brief and any(pattern.search(body) for pattern in _CONFLICT_PATTERNS):
             errors.append(
                 _error(
                     "fact_conflict",
@@ -2052,7 +2108,7 @@ def _binding_errors(
                 )
             )
         if request["mode"] == "external_final" and any(
-            marker in body for marker in (("事实状态：分析假设",) if request["document_type"] == brief.DOCUMENT_TYPE else ("事实状态：分析假设", "未确认事实"))
+            marker in body for marker in (("事实状态：分析假设",) if is_brief else ("事实状态：分析假设", "未确认事实"))
         ):
             errors.append(
                 _error(
@@ -2065,7 +2121,7 @@ def _binding_errors(
             )
         kind = binding["kind"]
         prefix = {"amount": "CAL", "fact_amount": "F", "claim": "CL", "evidence": "E", "attachment": "E"}.get(kind)
-        if kind == "fact_amount" and request["document_type"] == brief.DOCUMENT_TYPE:
+        if kind == "fact_amount" and is_brief:
             prefix = ("F", "E", "CL")
         prefixes = prefix if isinstance(prefix, tuple) else (prefix,)
         if prefix is not None and not ref.startswith(tuple(f"{item}-" for item in prefixes)):
@@ -2090,7 +2146,7 @@ def _binding_errors(
                     repair_scope="request_only",
                 )
             )
-        if kind == "amount" and not _binding_value_matches(body, binding):
+        if kind == "amount" and not _binding_value_matches(body, binding, is_brief=is_brief):
             errors.append(
                 _error(
                     "binding_mismatch",
@@ -2103,7 +2159,7 @@ def _binding_errors(
                 )
             )
         elif kind != "document_heading" and not _binding_value_matches(
-            body, binding, brief_amount=request["document_type"] == brief.DOCUMENT_TYPE
+            body, binding, is_brief=is_brief
         ):
             errors.append(
                 _error(
@@ -2129,6 +2185,13 @@ def _binding_errors(
                     repair_scope="review_source",
                 )
             )
+    if is_brief:
+        identity_error = brief.party_binding_error(request, records, _identity_source_matches)
+        if identity_error:
+            errors.append(_error("binding_mismatch", "sections[0].full_text", identity_error,
+                                 "archive-bound party name or explicitly requested brief alias", None,
+                                 reason="brief_party_identity_mismatch"))
+        errors.extend(_brief_edit_date_source_errors(request, records))
     errors.extend(_section_binding_errors(request, records))
     errors.extend(_section_labelled_binding_errors(request))
     errors.extend(_section_evidence_errors(request))
@@ -2215,6 +2278,9 @@ def _content_digest(request: Mapping[str, Any], archive_markdown: str) -> str:
         "delivery_set_id": request.get("delivery_set_id"),
         "archive_sha256": sha256(archive_markdown.encode("utf-8")).hexdigest(),
     }
+    for field in (brief.PARTY_ALIAS_FIELD, brief.EDIT_FIELD):
+        if request.get(field):
+            payload[field] = request[field]
     return sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
@@ -3322,7 +3388,7 @@ class _DocumentRenderer:
             **CONTRACT_METADATA,
             "input": {
                 "fields": [
-                    {"name": name, "required": name in _REQUIRED_TOP_LEVEL_FIELDS, "type": "array[object]" if name in {"sections", "locked_bindings"} else "array[string]" if name.endswith("refs") else "array[object]" if name == "placeholders" else "array[string]" if name == "additional_checklist_items" else "string" if name not in {"archive_revision"} else "non-negative integer"}
+                    {"name": name, "required": name in _REQUIRED_TOP_LEVEL_FIELDS, "type": "array[object]" if name in {"sections", "locked_bindings"} else "array[string]" if name.endswith("refs") else "array[object]" if name == "placeholders" else "array[string]" if name == "additional_checklist_items" else "object" if name == brief.EDIT_FIELD else "string" if name != "archive_revision" else "non-negative integer"}
                     for name in _TOP_LEVEL_FIELDS
                 ],
                 "document_types": list(DOCUMENT_TYPES),
@@ -3341,7 +3407,7 @@ class _DocumentRenderer:
                     "occurrences": {"required_for": ["amount", "fact_amount", "date", "signature in external_final"], "fields": ["section_id", "text"], "text": "unique exact single-line excerpt inside its section; an amount excerpt contains only its bound currency amount, not another amount from the same line; bind every complete amount/date occurrence and the full role:name signature inside the closing section"},
                     "external_final_date_coverage": "every complete Chinese or ISO calendar date in every body section must be valid and individually located by a date occurrence supported by its referenced archive record",
                     "amount_source": "one explicitly labelled 确定性计算结果：N元 in the referenced CAL record",
-                    "currency_lexical_form": "Arabic numeric yuan (N元/圆); normalize 万元/亿元, currency prefixes and Chinese amounts before binding; unsupported forms are rejected",
+                    "currency_lexical_form": "Arabic numeric yuan (N元/圆); lawyer_case_brief permits signed yuan and compares the signed value; normalize 万元/亿元, currency prefixes and Chinese amounts before binding; unsupported forms are rejected",
                     "party_identity": "role：full name; source Markdown must contain the exact full name as a labelled field value, never a substring in a longer name or prose; external_final requires a matching labelled identity in every dedicated party/recipient section and exact identity at every matching label; 劳动者 also matches 通知人, 用人单位 also matches 收件人/致",
                     "party_source_field_boundaries": {
                         "existing_formats": "line breaks or labelled fields separated by semicolons/commas; complete literal names, including their spaces and punctuation, are preserved",
@@ -3775,6 +3841,33 @@ class _DocumentRenderer:
                     current_errors = _revision_errors(current, normalized["archive_revision"])
                     if current_errors:
                         return _failure(current_errors)
+                    if normalized.get(brief.EDIT_FIELD):
+                        # Compare under the lock used to publish canonical Word. An
+                        # identical concurrent request may already have succeeded.
+                        replay, replay_errors, replay_warnings = _load_replay(
+                            output_dir, identity, content_digest, expected=replay_expected)
+                        if replay_errors:
+                            return _failure(replay_errors)
+                        if replay is not None:
+                            return _success(replay, [*replay_warnings, *_cleanup_backup(output_dir, identity)])
+                        try:
+                            if delivery_set is not None:
+                                load_delivery_set(self._workspace_root, normalized["case_id"],
+                                                  delivery_set_id=normalized["delivery_set_id"],
+                                                  archive_revision=normalized["archive_revision"])
+                            in_scope = brief.edit_scope_matches(
+                                output_dir, document_path, manifest_name, normalized,
+                                contract_version=CONTRACT_VERSION, operation=OPERATION)
+                        except (OSError, ValueError) as error:
+                            return _failure([_error("publication_conflict", brief.EDIT_FIELD,
+                                "无法核对定向改稿的原稿或交付集合，既有 Word 未被覆盖",
+                                "verified edit-context source and current delivery set", str(error),
+                                reason="brief_edit_source_unavailable", repair_scope="review_source")])
+                        if not in_scope:
+                            return _failure([_error("binding_mismatch", "sections",
+                                "定向改稿只能逐处替换指定原值，须保留其余措辞、表格和编制说明",
+                                "exactly the declared replacement in the source Word", None,
+                                reason="brief_edit_scope_changed", repair_scope="request_only")])
                     try:
                         commit_generation_staging(
                             case_root=self._workspace_root / ".arbibuddy" / "cases",
@@ -3867,7 +3960,7 @@ def _delivery_set_contract() -> dict[str, Any]:
             "document_types": list(DOCUMENT_TYPES),
             "bundles": {key: list(value) for key, value in _DELIVERY_SET_BUNDLES.items()},
             "bundle_rule": "applied after alias normalization, including direct arbitration_application; render every returned expected_document_types member once, sequentially",
-            "confirmation_refs": "same references as every render; ordinary candidates use []; arbitration requires existing unified summary confirmation; external_final requires current revision confirmation",
+            "confirmation_refs": "use the same references in the delivery set and each render; a brief-only external_final set can use []; arbitration requires existing unified summary confirmation, bound to the current revision for external_final; other type-specific confirmation rules apply at render",
             "authority_refs": "render request only; persist necessary authority records before creating the set",
         },
         "output": {"fields": ["case_id", "archive_revision", "mode", "delivery_set_id", "expected_document_types", "confirmation_refs", "delivery_set_digest"]},
@@ -3903,6 +3996,9 @@ def describe_contract(operation: str | None = None, *, document_type: str | None
         requirements = deepcopy(_DOCUMENT_TYPE_CONTRACTS[document_type])
         contract["input"]["document_types"] = [document_type]
         contract["input"]["document_type_requirements"] = {document_type: requirements}
+        if document_type != brief.DOCUMENT_TYPE:
+            contract["input"]["fields"] = [field for field in contract["input"]["fields"]
+                                            if field["name"] not in (brief.PARTY_ALIAS_FIELD, brief.EDIT_FIELD)]
         contract["input"]["mode_requirements"] = {
             "candidate": {
                 "placeholders": "declare every unresolved field used in the text; no invented facts or implicit finalization",

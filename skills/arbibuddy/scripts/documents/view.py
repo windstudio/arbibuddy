@@ -282,11 +282,10 @@ def managed_delivery_view(*, workspace: Path, case_id: str) -> dict[str, Any]:
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
-def _extract_edit_document(entry: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract rendered text, never a stored render request or inferred bindings."""
-    manifest = entry["manifest"]
-    data = path_for_io(entry["document_path"]).read_bytes()
-    if sha256(data).hexdigest() != manifest["document"]["sha256"]:
+def _read_edit_blocks(path: Path, expected_sha256: str) -> list[dict[str, Any]]:
+    """Read the same ordered body blocks used by edit-context and edit validation."""
+    data = path_for_io(path).read_bytes()
+    if sha256(data).hexdigest() != expected_sha256:
         raise ValueError("改稿正文读取时 canonical 产物摘要不一致")
     with ZipFile(BytesIO(data)) as package:
         body = ET.fromstring(package.read("word/document.xml")).find(_W + "body")
@@ -325,6 +324,12 @@ def _extract_edit_document(entry: Mapping[str, Any]) -> dict[str, Any]:
                 })
         return result
 
+    return blocks(body, "word/document.xml/body")
+
+
+def _extract_edit_document(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract rendered text, never a stored render request or inferred bindings."""
+    manifest = entry["manifest"]
     return {
         "document_type": manifest["document_type"], "title": manifest["title"],
         "mode": manifest["mode"], "template_version": manifest["template_version"],
@@ -335,7 +340,7 @@ def _extract_edit_document(entry: Mapping[str, Any]) -> dict[str, Any]:
                    "delivery_set_id": manifest.get("delivery_set_id"),
                    "delivery_set_digest": manifest.get("delivery_set_digest"),
                    "content_digest": manifest["content_digest"]},
-        "blocks": blocks(body, "word/document.xml/body"),
+        "blocks": _read_edit_blocks(entry["document_path"], manifest["document"]["sha256"]),
     }
 
 
