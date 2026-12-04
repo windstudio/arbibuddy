@@ -197,7 +197,9 @@ class BriefJourneyTests(unittest.TestCase):
         turns = [{"turn": 1, "public_artifact_snapshot": snapshot}]
         self.change_paragraph(snapshot, "受理状态不详", "仲裁申请日期、机构及受理进展未提供")
         self.assertEqual(check_brief_journey(self.journey.lawyer_case_brief, turns), [])
-        self.change_paragraph(snapshot, "受理进展未提供", "受理进展已核验")
+        self.change_paragraph(snapshot, "仲裁申请日期、机构及受理进展未提供", "仲裁是否受理、申请日期及其后进展未提供或未核实")
+        self.assertEqual(check_brief_journey(self.journey.lawyer_case_brief, turns), [])
+        self.change_paragraph(snapshot, "仲裁是否受理、申请日期及其后进展未提供或未核实", "受理进展已核验")
         self.assertIn("brief_section_content:争议处理进展:2", check_brief_journey(self.journey.lawyer_case_brief, turns))
 
     def test_checks_section_assignment_and_allows_factual_uncertainty(self):
