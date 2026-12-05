@@ -202,6 +202,19 @@ class BriefJourneyTests(unittest.TestCase):
         self.change_paragraph(snapshot, "仲裁是否受理、申请日期及其后进展未提供或未核实", "受理进展已核验")
         self.assertIn("brief_section_content:争议处理进展:2", check_brief_journey(self.journey.lawyer_case_brief, turns))
 
+    def test_unmentioned_complaint_cannot_be_reported_as_not_filed(self):
+        snapshot = self.snapshot()
+        turns = [{"turn": 1, "public_artifact_snapshot": snapshot}]
+        spec = self.journey.lawyer_case_brief
+        self.assertEqual(check_brief_journey(spec, turns), [])
+
+        for unsupported_status in ("也未向劳动监察部门投诉", "此前未投诉"):
+            with self.subTest(unsupported_status=unsupported_status):
+                changed = deepcopy(snapshot)
+                self.change_paragraph(changed, "未收到开庭通知。", f"未收到开庭通知，{unsupported_status}。")
+                dirty_turns = [{"turn": 1, "public_artifact_snapshot": changed}]
+                self.assertIn("brief_section_forbidden:争议处理进展:投诉", check_brief_journey(spec, dirty_turns))
+
     def test_checks_section_assignment_and_allows_factual_uncertainty(self):
         snapshot = self.snapshot()
         turns = [{"turn": 1, "public_artifact_snapshot": snapshot}]
