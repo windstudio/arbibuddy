@@ -4,10 +4,10 @@
   "marker_type": "repository-distribution",
   "runtime_identity": {
     "schema_version": 2,
-    "source_commit": "d023376dc1ca7ab8b4fb5676537e7426cb2dd267",
-    "skill_version": "v1.2.14",
+    "source_commit": "f05d2371daeb70953f691b880d7c34c8689a1010",
+    "skill_version": "v1.2.15",
     "core_contract_version": 7,
-    "version_sha256": "b651691682f882af50ad76770442594784abccebcc3a07704fad27a848822e44",
+    "version_sha256": "be9633b999e746f3eb5927e1ae972c86d00df847b4d67012596b281715ae7658",
     "installation_manifest": {
       "file_count": 87,
       "files": [
@@ -99,14 +99,14 @@
         "scripts/runtime_temp.py",
         "scripts/version.py"
       ],
-      "sha256": "debf27971fa15bc470c0e2cf612f608bf0fc6db3a1f93fa70c026258a0f254e8"
+      "sha256": "ab2b37d42eaab1b31faf9d0daaa702800c48c42bc87c1e686bc3282ae172727f"
     },
-    "installation_manifest_sha256": "debf27971fa15bc470c0e2cf612f608bf0fc6db3a1f93fa70c026258a0f254e8",
-    "artifact_manifest_sha256": "9ce98f6219f97d9f80c364df24acddbd5501ccfc48d6740b1671f2d167c2e46e",
-    "core_manifest_sha256": "54f53374f33a1f913e24095f29070d4729c23235a9da8d5c984ea93d03773cfc",
+    "installation_manifest_sha256": "ab2b37d42eaab1b31faf9d0daaa702800c48c42bc87c1e686bc3282ae172727f",
+    "artifact_manifest_sha256": "e9e373df05a65d9e658678f05bbc66ff58236e98e5e63c996f94b839975657db",
+    "core_manifest_sha256": "a4b1d7c085e7ac91f3ac2570ae431be0efeacf6d30fd7db614705049b3a1edba",
     "resource_sha256": {
       "SKILL.md": "998cea42b36f3d106cb037cd19abe0412187d127b459af3f79a209ed19c591fd",
-      "VERSION.txt": "b651691682f882af50ad76770442594784abccebcc3a07704fad27a848822e44",
+      "VERSION.txt": "be9633b999e746f3eb5927e1ae972c86d00df847b4d67012596b281715ae7658",
       "scripts/runtime_resources.py": "6edab019082614733186a74214953bea5aaf371493f922752814937249bf283c",
       "scripts/case_archive/service.py": "5aaa1e25ef1a49391aff15a72d621aa3f9bcc485b4819e56774da17582a341f5",
       "scripts/amount_calculator/public.py": "ffd28d43f22260970b7157345a47735f7b992678dc585bbe34889d869d918820",
@@ -121,7 +121,7 @@
     },
     "critical_resource_sha256": {
       "SKILL.md": "998cea42b36f3d106cb037cd19abe0412187d127b459af3f79a209ed19c591fd",
-      "VERSION.txt": "b651691682f882af50ad76770442594784abccebcc3a07704fad27a848822e44",
+      "VERSION.txt": "be9633b999e746f3eb5927e1ae972c86d00df847b4d67012596b281715ae7658",
       "scripts/runtime_resources.py": "6edab019082614733186a74214953bea5aaf371493f922752814937249bf283c",
       "scripts/case_archive/service.py": "5aaa1e25ef1a49391aff15a72d621aa3f9bcc485b4819e56774da17582a341f5",
       "scripts/amount_calculator/public.py": "ffd28d43f22260970b7157345a47735f7b992678dc585bbe34889d869d918820",
@@ -135,5 +135,5 @@
       "scripts/runtime_context.py": "6eb100fe60841a578e6bc5bd1931cac3b451e71e7541b3cb096b04cd72a0eb5f"
     }
   },
-  "runtime_identity_sha256": "8a86215837893741d6a63cb4d0e6bb51b0bc7a2acb5b1079c420de1764144b59"
+  "runtime_identity_sha256": "5c085dc13e6850eaa6ef613e8d6740dd42c2d044bd1b31d2943c7404940a2534"
 }

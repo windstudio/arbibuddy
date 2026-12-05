@@ -64,13 +64,15 @@ npx skills update arbibuddy --global
 
 安装或更新后新建会话。生成 Word 文书还需要 Python 环境中的 `python-docx` 及其依赖；若缺少，按助手提示完成环境准备后重试。
 
-### WorkBuddy
+### WorkBuddy / 豆包工作
 
-从 [最新正式发布页](https://github.com/windstudio/arbibuddy/releases/latest) 下载 `arbibuddy-workbuddy.zip` 并在客户端选择“上传技能”，或从 [SkillHub](https://skillhub.cn/skills/indiv-xiaopang/arbibuddy) 安装或更新。安装或更新后完全重启客户端并新建会话。ZIP 安装包已包含文书依赖。
+WorkBuddy 和豆包工作的 Windows 用户均可从 [最新正式发布页](https://github.com/windstudio/arbibuddy/releases/latest) 下载 `arbibuddy-workbuddy.zip`，在各自客户端选择“上传技能”，安装后新建会话。该 ZIP 内含文书依赖，在 Windows x64 的 CPython 3.13 环境中可直接生成 Word。
+
+WorkBuddy 也可从 [SkillHub](https://skillhub.cn/skills/indiv-xiaopang/arbibuddy) 安装或更新。完成后新建会话即可使用。
 
 ## 能力与降级
 
-目前支持 Codex、Claude Code 和 WorkBuddy。案情保存和文书生成取决于当前环境的文件读写、Python 和文书依赖是否可用；能力不足时，助手会说明限制。缺少联网时，会标明需要进一步核验的现行规则。
+目前支持 Codex、Claude Code、WorkBuddy 和豆包工作。案情保存和文书生成取决于当前环境的文件读写、Python 和文书依赖是否可用；能力不足时，助手会说明限制。缺少联网时，会标明需要进一步核验的现行规则。
 
 ## 文书生成轻量化设计
 
