@@ -202,18 +202,26 @@ class BriefJourneyTests(unittest.TestCase):
         self.change_paragraph(snapshot, "仲裁是否受理、申请日期及其后进展未提供或未核实", "受理进展已核验")
         self.assertIn("brief_section_content:争议处理进展:2", check_brief_journey(self.journey.lawyer_case_brief, turns))
 
-    def test_unmentioned_complaint_cannot_be_reported_as_not_filed(self):
+    def test_unmentioned_complaint_may_be_unknown_but_not_reported_as_not_filed(self):
         snapshot = self.snapshot()
         turns = [{"turn": 1, "public_artifact_snapshot": snapshot}]
         spec = self.journey.lawyer_case_brief
         self.assertEqual(check_brief_journey(spec, turns), [])
 
-        for unsupported_status in ("也未向劳动监察部门投诉", "此前未投诉"):
-            with self.subTest(unsupported_status=unsupported_status):
+        for status, forbidden_marker in (
+            ("是否已向劳动监察部门投诉未提供", None),
+            ("投诉状态不详", None),
+            ("也未向劳动监察部门投诉", "未向劳动监察部门投诉"),
+            ("此前未投诉", "此前未投诉"),
+        ):
+            with self.subTest(status=status):
                 changed = deepcopy(snapshot)
-                self.change_paragraph(changed, "未收到开庭通知。", f"未收到开庭通知，{unsupported_status}。")
-                dirty_turns = [{"turn": 1, "public_artifact_snapshot": changed}]
-                self.assertIn("brief_section_forbidden:争议处理进展:投诉", check_brief_journey(spec, dirty_turns))
+                self.change_paragraph(changed, "未收到开庭通知。", f"未收到开庭通知，{status}。")
+                findings = check_brief_journey(spec, [{"turn": 1, "public_artifact_snapshot": changed}])
+                if forbidden_marker is None:
+                    self.assertEqual(findings, [])
+                else:
+                    self.assertIn(f"brief_section_forbidden:争议处理进展:{forbidden_marker}", findings)
 
     def test_checks_section_assignment_and_allows_factual_uncertainty(self):
         snapshot = self.snapshot()
